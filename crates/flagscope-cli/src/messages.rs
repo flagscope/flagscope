@@ -252,6 +252,17 @@ pub fn error(error: &Error) -> String {
              to replace it, delete the file first. Nothing was written.",
             path.display()
         ),
+        Error::NoListForBuild { build } => format!(
+            "Error: no list is saved for build {build}. Run `flagscope scan` for the installed build, or `flagscope import <FILE> --build {build}` for a mach2 list."
+        ),
+        Error::ListExists { path } => format!(
+            "Error: a list is already saved for this build at {}. It is kept; nothing was imported.",
+            path.display()
+        ),
+        Error::NotAList { path, reason } => format!(
+            "Error: {} is not a mach2 list: {reason}. Nothing was imported.",
+            path.display()
+        ),
         Error::NoMatchingBinary { names } => format!(
             "Error: no system binary matches {}. Use a file name such as explorer.exe, or a full \
              path under C:\\Windows. Nothing was scanned.",
@@ -263,6 +274,22 @@ pub fn error(error: &Error) -> String {
         ),
         other => format!("Error: {other}. No list was saved."),
     }
+}
+
+/// Shown after the results of a search (RF-09.3).
+pub fn searched(results: usize, build: Build, list: &Path) -> String {
+    format!(
+        "{results} result(s) in the list of build {build} ({}).",
+        list.display()
+    )
+}
+
+/// Shown after a mach2 list was imported.
+pub fn imported(build: Build, saved_at: &Path) -> String {
+    format!(
+        "Imported the mach2 list of build {build} to {}.",
+        saved_at.display()
+    )
 }
 
 /// Shown after a contribution file was written.
@@ -299,5 +326,11 @@ pub fn cli_error(error: &CliError) -> String {
             "Error: {value:?} is not a feature ID. A feature ID is a decimal number from 0 to 4294967295."
         ),
         CliError::Store(error) => format!("Error: cannot read the feature store: {error}."),
+        CliError::InvalidBuild(value) => format!(
+            "Error: {value:?} is not a build. Write a build as <major>.<revision>, for example 26100.1."
+        ),
+        CliError::NoMatch { query, build } => {
+            format!("No feature in the list of build {build} matches {query:?}.")
+        }
     }
 }

@@ -1,5 +1,5 @@
 > Status: approved
-> Last updated: 2026-11-27
+> Last updated: 2026-11-28
 > Mode: new-project
 
 # Requirements
@@ -102,9 +102,14 @@ Every pull request to `flagscope/feature-lists` that adds or changes a list must
 
 Source: user statement (2026-11-27), automated format check of contributed lists instead of review by reading alone.
 
+### RF-20: Feature state in search results
+
+Every search result must show the current state of its feature ID on the machine (default, enabled, or disabled), as RF-01 reads it.
+Source: user statement (2026-11-28), chosen among the alternatives offered while slicing `search-feature-lists`.
+
 ### RF-10: Graphical user interface
 
-The system must offer every capability in RF-01 to RF-09 and RF-12 to RF-18 through a graphical user interface.
+The system must offer every capability in RF-01 to RF-09, RF-12 to RF-18, and RF-20 through a graphical user interface.
 Source: user statement, GPUI user interface built last.
 
 ## Non-functional

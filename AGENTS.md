@@ -25,6 +25,7 @@ The decisions that govern this repository live in `docs/`. Read them before chan
 | `docs/features/contributor-quality-gates/` | requirements, stories, plan, and decisions of the continuous-integration checks |
 | `docs/features/list-format-check/` | requirements, stories, plan, and decisions of the format check of `flagscope/feature-lists` pull requests |
 | `docs/features/read-feature-states/` | requirements, stories, plan, and decisions of reading feature states |
+| `docs/features/search-feature-lists/` | requirements, stories, plan, and decisions of importing mach2 lists and searching lists |
 
 Inside each feature folder the files are `requirements.md`, `stories.md`, `plan.md`, and `decisions.md`.
 

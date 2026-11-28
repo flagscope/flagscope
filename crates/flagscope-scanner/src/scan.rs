@@ -53,6 +53,8 @@ pub struct ScanOptions {
     pub keep_symbol_files: bool,
     /// Directory of saved lists, one `<build>.txt` per build (AD-09).
     pub lists_directory: PathBuf,
+    /// Directory of imported mach2 lists, one `<build>.txt` per build (AD-32).
+    pub imported_directory: PathBuf,
     /// Directory of stored results, one file per distinct symbol file (AD-20).
     pub results_directory: PathBuf,
     /// Base URL of the published lists (RF-14, AD-23).
@@ -84,6 +86,7 @@ impl ScanOptions {
             binaries: Vec::new(),
             keep_symbol_files: false,
             lists_directory: data.join("lists"),
+            imported_directory: data.join("imported"),
             results_directory: data.join("results"),
             published_lists_url: published::FEATURE_LISTS_URL.to_owned(),
             server: SymbolServer::microsoft(),
@@ -859,6 +862,67 @@ pub fn feature_list(
 pub fn prepare_contribution(options: &ScanOptions, directory: &Path) -> Result<PathBuf, Error> {
     let build = build::installed_build()?;
     lists::prepare_contribution(&lists::path(&options.lists_directory, build), directory)
+}
+
+/// A saved list found for a build (RF-09.3).
+#[derive(Debug, Clone)]
+pub struct SavedList {
+    /// The build the list belongs to.
+    pub build: Build,
+    /// The file the list was read from.
+    pub path: PathBuf,
+    /// The features, in the order of the file.
+    pub features: Vec<Feature>,
+}
+
+/// The list saved for `build`, or for the installed build when `build` is
+/// `None`: the scanned or downloaded list if there is one, otherwise the
+/// imported list (AD-32).
+///
+/// # Errors
+///
+/// Returns [`Error::NoListForBuild`] when neither exists, [`Error::Io`] when
+/// a list cannot be read, and the errors of [`installed_build`] when the
+/// build must be detected.
+pub fn saved_list(options: &ScanOptions, build: Option<Build>) -> Result<SavedList, Error> {
+    let build = match build {
+        Some(build) => build,
+        None => build::installed_build()?,
+    };
+    for directory in [&options.lists_directory, &options.imported_directory] {
+        let path = lists::path(directory, build);
+        if let Some(features) = lists::load(&path)? {
+            return Ok(SavedList {
+                build,
+                path,
+                features,
+            });
+        }
+    }
+    Err(Error::NoListForBuild { build })
+}
+
+/// Imports the mach2 list in `file` as the list of `build`, and returns the
+/// path it was saved at (RF-08, AD-32).
+///
+/// # Errors
+///
+/// Returns [`Error::ListExists`] when a list is already saved for `build`
+/// (nothing is written), [`Error::NotAList`] when a line of `file` is not a
+/// `Name: ID` line, a `#` line, or blank (nothing is written), and
+/// [`Error::Io`] when a file cannot be read or written.
+pub fn import_mach2(options: &ScanOptions, file: &Path, build: Build) -> Result<PathBuf, Error> {
+    for directory in [&options.lists_directory, &options.imported_directory] {
+        let path = lists::path(directory, build);
+        if path.exists() {
+            return Err(Error::ListExists { path });
+        }
+    }
+    lists::import_mach2(
+        file,
+        &lists::path(&options.imported_directory, build),
+        build,
+    )
 }
 
 /// Splits names into single-ID features and conflicts (AD-14).

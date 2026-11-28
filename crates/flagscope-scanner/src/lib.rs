@@ -17,8 +17,8 @@ mod scan;
 pub use build::installed_build;
 pub use progress::{Estimate, NoObserver, Progress, ScanObserver};
 pub use scan::{
-    Conflict, FeatureList, ListSource, ScanMode, ScanOptions, ScanReport, ScanStats, feature_list,
-    prepare_contribution, scan_installed_build,
+    Conflict, FeatureList, ListSource, SavedList, ScanMode, ScanOptions, ScanReport, ScanStats,
+    feature_list, import_mach2, prepare_contribution, saved_list, scan_installed_build,
 };
 
 use std::fs;
@@ -93,6 +93,26 @@ pub enum Error {
     NotScannedHere {
         /// The saved list.
         path: PathBuf,
+    },
+    /// No list is saved or imported for the build.
+    #[error("no list is saved for build {build}")]
+    NoListForBuild {
+        /// The build searched for.
+        build: flagscope_core::Build,
+    },
+    /// An import found a list already saved for its build (RF-08.4).
+    #[error("a list is already saved at {path}")]
+    ListExists {
+        /// The list that is kept.
+        path: PathBuf,
+    },
+    /// A file to import is not a list in the mach2 format (RF-08.3).
+    #[error("{path} is not a mach2 list: {reason}")]
+    NotAList {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong, with the line number.
+        reason: String,
     },
     /// The contribution file already exists.
     #[error("{path} already exists")]

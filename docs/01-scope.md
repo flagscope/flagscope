@@ -11,7 +11,7 @@
 - Take a snapshot of the affected feature states before every change, and revert to a snapshot.
 - Load `Name: ID` lists in the mach2 format for earlier builds.
 - Scan the PDBs of the installed build to produce its feature list, and cache it by build number.
-- Search features by name or by ID.
+- Search features by name or by ID, with each result's current state on the machine. (state added 2026-11-28, chosen by the user)
 - Command-line output of the feature list: written to a file in the mach2 format and printed to the console. This is how the first version delivers its result. (added 2026-11-26, stated by the user)
 - Delete downloaded symbol files once the feature list is saved, with an option to keep them. (added 2026-11-26, stated by the user)
 - Estimated download size and duration before a scan, and progress with time remaining while it runs. (added 2026-11-26, stated by the user)
@@ -28,7 +28,7 @@
 
 ## Delivery order
 
-The scope is delivered as nine features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waits for the next cumulative update (not received on 2026-11-28). Feature 6 has full documents, and its stories are verified (2026-11-28). Features 7 to 9 are only named.
+The scope is delivered as nine features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waits for the next cumulative update (not received on 2026-11-28). Feature 6 has full documents, and its stories are verified (2026-11-28). Feature 7 has full documents, and its stories are verified (2026-11-28). Features 8 and 9 are only named.
 
 1. `find-feature-ids`: the installed build's feature list (first version). See `docs/features/find-feature-ids/`.
 2. `lighter-scans`: light and targeted scan modes, and reuse of unchanged symbol-file results across scans. (added 2026-11-26; moved before `published-lists` on 2026-11-26, because it changes the scan pipeline again and the full-scan verification of `find-feature-ids` is done once, after it)
@@ -36,7 +36,7 @@ The scope is delivered as nine features, in this order. Features 1 to 5 have ful
 4. `contributor-quality-gates`: continuous integration for formatting, linting, tests by level, DCO sign-off, and secret scanning.
 5. `list-format-check`: the automated format check of pull requests to `flagscope/feature-lists`. (added 2026-11-27)
 6. `read-feature-states`: read the state of one feature ID and of every ID configured on the machine. See `docs/features/read-feature-states/`. (split from `inspect-features` on 2026-11-28, first because it is the first use of the `ntdll.dll` feature functions and of reading without administrator rights, which `toggle-features-safely` also depends on)
-7. `search-feature-lists`: import mach2 lists, and search by name (fuzzy) or by exact ID. (split from `inspect-features` on 2026-11-28; showing each result's current state joins it to feature 6)
+7. `search-feature-lists`: import mach2 lists from a local file, and search by name (fuzzy) or by exact ID, with each result's current state. See `docs/features/search-feature-lists/`. (split from `inspect-features` on 2026-11-28; one slice, approved by the user on 2026-11-28)
 8. `toggle-features-safely`: change feature states with snapshots, elevation, and revert. Its snapshot must record, for each affected ID, the configuration at the priority flagscope writes (or that there is none), and revert must restore or reset that configuration only. Writing the earlier effective state back would turn a state set by Windows servicing or an experiment into a permanent user override. (added 2026-11-28, from `read-feature-states`, AD-29)
 9. `desktop-app`: GPUI user interface.
 
