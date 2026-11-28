@@ -87,6 +87,40 @@ impl fmt::Display for FeatureId {
     }
 }
 
+impl FeatureId {
+    /// Parses a feature ID written as an unsigned 32-bit decimal number, with
+    /// digits only (no sign, no spaces).
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok().map(Self)
+    }
+}
+
+/// The state the feature configuration store holds for a feature ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FeatureState {
+    /// No configuration overrides the feature's built-in default.
+    Default,
+    /// The feature is configured as disabled.
+    Disabled,
+    /// The feature is configured as enabled.
+    Enabled,
+}
+
+impl fmt::Display for FeatureState {
+    /// Formats the state as `default`, `disabled`, or `enabled`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Default => "default",
+            Self::Disabled => "disabled",
+            Self::Enabled => "enabled",
+        })
+    }
+}
+
 /// A feature: its name as published in Microsoft's symbols, and its ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Feature {
@@ -156,6 +190,15 @@ pub fn read_list<R: io::BufRead>(reader: R) -> io::Result<Vec<Feature>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_id_accepts_only_unsigned_32_bit_decimals() {
+        assert_eq!(FeatureId::parse("0"), Some(FeatureId(0)));
+        assert_eq!(FeatureId::parse("4294967295"), Some(FeatureId(u32::MAX)));
+        for text in ["", "abc", "-1", "+1", " 1", "4294967296", "0x10"] {
+            assert_eq!(FeatureId::parse(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn write_list_writes_one_line_per_feature_in_order() {

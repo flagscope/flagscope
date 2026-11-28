@@ -295,5 +295,9 @@ pub fn cli_error(error: &CliError) -> String {
                 path.display()
             )
         }
+        CliError::InvalidFeatureId(value) => format!(
+            "Error: {value:?} is not a feature ID. A feature ID is a decimal number from 0 to 4294967295."
+        ),
+        CliError::Store(error) => format!("Error: cannot read the feature store: {error}."),
     }
 }

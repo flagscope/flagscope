@@ -1,0 +1,141 @@
+//! Reading the Windows feature configuration store through `ntdll.dll`.
+//!
+//! Reads the runtime store, the one the running system uses (AD-29). Needs no
+//! administrator rights (RNF-04.2).
+
+mod ffi;
+
+use flagscope_core::{FeatureId, FeatureState};
+
+/// How many times the list of all configurations is read again when it
+/// changes between counting and reading.
+const ATTEMPTS: usize = 3;
+
+/// `STATUS_NOT_FOUND`: what the single-feature query returns for an ID with no
+/// configuration (observed on build 26300.10075, AD-29).
+const STATUS_NOT_FOUND: u32 = 0xC000_0225;
+
+/// Errors of reading the feature store.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A function of `ntdll.dll` returned a failure status.
+    #[error("the feature store returned status 0x{0:08X}")]
+    Status(u32),
+    /// A configuration holds an enabled state outside default, disabled, and
+    /// enabled.
+    #[error("feature {0} has an unknown enabled state {1}")]
+    UnknownState(FeatureId, u32),
+}
+
+/// Reinterprets an `NTSTATUS` as the unsigned value it is written as.
+fn status(status: i32) -> u32 {
+    u32::from_ne_bytes(status.to_ne_bytes())
+}
+
+/// Decodes the enabled state from bits 4 and 5 of a configuration.
+fn state(configuration: &ffi::Configuration) -> Result<FeatureState, Error> {
+    match (configuration.compact_state >> 4) & 0b11 {
+        0 => Ok(FeatureState::Default),
+        1 => Ok(FeatureState::Disabled),
+        2 => Ok(FeatureState::Enabled),
+        other => Err(Error::UnknownState(
+            FeatureId(configuration.feature_id),
+            other,
+        )),
+    }
+}
+
+/// The state the runtime store holds for `id`; `Default` when it holds no
+/// configuration for it.
+///
+/// # Errors
+///
+/// Returns [`Error::Status`] when the store fails for any reason other than
+/// having no configuration for `id`, and [`Error::UnknownState`] when the
+/// configuration holds an unknown state.
+pub fn feature_state(id: FeatureId) -> Result<FeatureState, Error> {
+    match ffi::query(id.0) {
+        Ok(configuration) => state(&configuration),
+        Err(code) if status(code) == STATUS_NOT_FOUND => Ok(FeatureState::Default),
+        Err(code) => Err(Error::Status(status(code))),
+    }
+}
+
+/// Every feature ID the runtime store holds a configuration for, with the
+/// state [`feature_state`] returns for it, sorted by ID.
+///
+/// The list of all configurations gives only the IDs: for some IDs it lacks
+/// the configuration that decides their state (AD-29).
+///
+/// # Errors
+///
+/// Returns [`Error::Status`] when the store fails, or keeps changing between
+/// counting and reading, and [`Error::UnknownState`] when a configuration
+/// holds an unknown state.
+pub fn configured_states() -> Result<Vec<(FeatureId, FeatureState)>, Error> {
+    configured_ids()?
+        .into_iter()
+        .map(|id| feature_state(id).map(|state| (id, state)))
+        .collect()
+}
+
+/// Every feature ID the runtime store lists a configuration for, sorted, once
+/// each.
+fn configured_ids() -> Result<Vec<FeatureId>, Error> {
+    let mut last = 0;
+    for _ in 0..ATTEMPTS {
+        let mut buffer = vec![ffi::Configuration::default(); ffi::count_all() as usize];
+        if buffer.is_empty() {
+            return Ok(Vec::new());
+        }
+        match ffi::query_all(&mut buffer) {
+            Ok(()) => {
+                let mut ids: Vec<_> = buffer.iter().map(|c| FeatureId(c.feature_id)).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                return Ok(ids);
+            }
+            Err(code) => last = code,
+        }
+    }
+    Err(Error::Status(status(last)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn configuration(compact_state: u32) -> ffi::Configuration {
+        ffi::Configuration {
+            feature_id: 7,
+            compact_state,
+            variant_payload: 0,
+        }
+    }
+
+    #[test]
+    fn state_is_read_from_bits_4_and_5_only() {
+        // Priority 8 (user) in bits 0 to 3, a variant in bits 8 to 13.
+        assert_eq!(
+            state(&configuration(0x0508)).unwrap(),
+            FeatureState::Default
+        );
+        assert_eq!(
+            state(&configuration(0x0518)).unwrap(),
+            FeatureState::Disabled
+        );
+        assert_eq!(
+            state(&configuration(0x0528)).unwrap(),
+            FeatureState::Enabled
+        );
+        assert!(matches!(
+            state(&configuration(0x0038)),
+            Err(Error::UnknownState(FeatureId(7), 3))
+        ));
+    }
+
+    #[test]
+    fn status_is_shown_as_written() {
+        assert_eq!(status(-1_073_741_275), 0xC000_0225);
+    }
+}
