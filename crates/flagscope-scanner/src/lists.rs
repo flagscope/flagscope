@@ -49,6 +49,55 @@ pub(crate) fn save(
     source: &str,
     features: &[Feature],
 ) -> Result<(), Error> {
+    write_atomically(path, |file| {
+        for line in header.lines() {
+            writeln!(file, "{line}")?;
+        }
+        writeln!(file, "{source}")?;
+        flagscope_core::write_list(file, features)
+    })
+}
+
+/// Reads the mach2 list in `file` and saves it at `saved_at` as the list of
+/// `build`, with the AD-32 header. Nothing is written when `file` is not a
+/// list. Returns `saved_at`.
+pub(crate) fn import_mach2(file: &Path, saved_at: &Path, build: Build) -> Result<PathBuf, Error> {
+    let opened = fs::File::open(file).map_err(|source| Error::Io {
+        path: file.to_owned(),
+        source,
+    })?;
+    let features = flagscope_core::read_list(BufReader::new(opened)).map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidData {
+            Error::NotAList {
+                path: file.to_owned(),
+                reason: error.to_string(),
+            }
+        } else {
+            Error::Io {
+                path: file.to_owned(),
+                source: error,
+            }
+        }
+    })?;
+    let name = file.file_name().map_or_else(
+        || file.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    write_atomically(saved_at, |out| {
+        writeln!(out, "# flagscope feature list")?;
+        writeln!(out, "# Build: {build}")?;
+        writeln!(out, "# Source: imported from mach2 ({name})")?;
+        flagscope_core::write_list(out, &features)
+    })?;
+    Ok(saved_at.to_owned())
+}
+
+/// Writes `path` through a temporary file and a rename, so an interrupted
+/// write never leaves a partial file behind.
+fn write_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<fs::File>) -> io::Result<()>,
+) -> Result<(), Error> {
     let io_error = |source| Error::Io {
         path: path.to_owned(),
         source,
@@ -61,11 +110,8 @@ pub(crate) fn save(
     let written = fs::File::create(&temporary)
         .and_then(|file| {
             let mut file = BufWriter::new(file);
-            for line in header.lines() {
-                writeln!(file, "{line}")?;
-            }
-            writeln!(file, "{source}")?;
-            flagscope_core::write_list(file, features)
+            write(&mut file)?;
+            file.flush()
         })
         .and_then(|()| fs::rename(&temporary, path));
     if let Err(error) = written {

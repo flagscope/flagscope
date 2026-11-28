@@ -12,10 +12,10 @@ flagscope is a Cargo workspace of small crates. Library crates hold all the logi
 
 | Crate | Kind | Owns | Must not know about |
 | ----- | ---- | ---- | ------------------- |
-| `flagscope-core` | library | Domain types (`FeatureId`, `FeatureName`, `FeatureState`, `Build`, `FeatureList`) and the mach2 text format (parse and serialise). No I/O beyond `std::io` readers and writers. | The network, the file system layout, PDBs, Windows APIs, any user interface. |
+| `flagscope-core` | library | Domain types (`FeatureId`, `FeatureName`, `FeatureState`, `Build`, `FeatureList`) and the mach2 text format (parse and serialise); searching a list (AD-31). No I/O beyond `std::io` readers and writers. | The network, the file system layout, PDBs, Windows APIs, any user interface. |
 | `flagscope-symbols` | library | Reading the CodeView debug information (PDB name, GUID, age) from PE files; the Microsoft symbol server client (URL, size query, download); the temporary symbol-file directory. | Feature names or IDs, list caching, any user interface. |
-| `flagscope-scanner` | library | Extracting `Name: ID` pairs from a PDB and its binary; the scan pipeline (choosing binaries, estimate, download, extraction, de-duplication, saving the list per build, deleting symbol files); scan progress events. | How progress or results are displayed; the Windows feature store. |
-| `flagscope-cli` | binary (`flagscope`) | Command-line arguments, console output, exit codes, the output file. | Symbol-server details, PDB parsing. It calls `flagscope-scanner`, and uses `flagscope-core` only for the domain types and the list format. |
+| `flagscope-scanner` | library | Extracting `Name: ID` pairs from a PDB and its binary; the scan pipeline (choosing binaries, estimate, download, extraction, de-duplication, saving the list per build, deleting symbol files); scan progress events; importing mach2 lists and finding the saved list of a build (AD-32). | How progress or results are displayed; the Windows feature store. |
+| `flagscope-cli` | binary (`flagscope`) | Command-line arguments, console output, exit codes, the output file. | Symbol-server details, PDB parsing. It calls `flagscope-scanner` and `flagscope-store`, and uses `flagscope-core` only for the domain types, the list format, and searching a list. |
 | `flagscope-store` | library | FFI to the feature configuration functions of `ntdll.dll` and a safe reading API (`read-feature-states`); snapshots and revert (later, `toggle-features-safely`). | The scanner, any user interface. |
 | `flagscope-gui` (later, `desktop-app`) | binary | The GPUI user interface. | Anything below the public APIs of the library crates. |
 
@@ -80,3 +80,7 @@ Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-sym
 | AD-28 | Declare the two `ntdll.dll` functions ourselves, linked with `raw-dylib`, in one module that allows `unsafe` | `features/read-feature-states/decisions.md` |
 | AD-29 | Read the runtime store: IDs from the all-configurations query, states from the single-feature query | `features/read-feature-states/decisions.md` |
 | AD-30 | One `flagscope state` command, printing `ID: state` lines | `features/read-feature-states/decisions.md` |
+| AD-31 | Search is a pure function in `flagscope-core`; importing and finding lists live in `flagscope-scanner` | `features/search-feature-lists/decisions.md` |
+| AD-32 | Imported lists are saved apart from scanned and downloaded lists, and never replace one | `features/search-feature-lists/decisions.md` |
+| AD-33 | `flagscope search <QUERY>` and `flagscope import <FILE> --build <BUILD>` | `features/search-feature-lists/decisions.md` |
+| AD-34 | A query that is all digits matches an ID and names; ranking is our own code | `features/search-feature-lists/decisions.md` |

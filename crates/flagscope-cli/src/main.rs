@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use flagscope_core::{Feature, FeatureId};
+use flagscope_core::{Build, Feature, FeatureId};
 use flagscope_scanner::{ListSource, ScanMode, ScanOptions};
 
 /// Command-line arguments.
@@ -61,6 +61,26 @@ enum Command {
         #[arg(value_name = "ID", allow_hyphen_values = true)]
         id: Option<String>,
     },
+    /// Search a feature list by name (fuzzy) or by exact ID, and print each
+    /// result as `Name: ID (state)`.
+    Search {
+        /// Part of a feature name, or a feature ID.
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// Search the list of this build (`<major>.<revision>`) instead of the
+        /// installed build's.
+        #[arg(long, value_name = "BUILD")]
+        build: Option<String>,
+    },
+    /// Import a feature list published by mach2 as the list of a build.
+    Import {
+        /// The mach2 list file (`Name: ID` lines).
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// The build the list belongs to, `<major>.<revision>`.
+        #[arg(long, value_name = "BUILD")]
+        build: String,
+    },
     /// Copy the scanned list of the installed build into a clone of
     /// flagscope/feature-lists, at <architecture>/<major>/<build>.txt, ready for a pull request.
     Contribute {
@@ -83,6 +103,15 @@ enum CliError {
     InvalidFeatureId(String),
     /// The feature store could not be read.
     Store(flagscope_store::Error),
+    /// The value given as a build is not one.
+    InvalidBuild(String),
+    /// A search found nothing.
+    NoMatch {
+        /// The query.
+        query: String,
+        /// The build whose list was searched.
+        build: Build,
+    },
 }
 
 impl From<flagscope_store::Error> for CliError {
@@ -116,6 +145,8 @@ fn main() -> ExitCode {
             binaries,
         ),
         Command::State { id } => state(id.as_deref()),
+        Command::Search { query, build } => search(&query, build.as_deref()),
+        Command::Import { file, build } => import(&file, &build),
         Command::Contribute { repository } => contribute(&repository),
     };
     match result {
@@ -141,6 +172,44 @@ fn state(id: Option<&str>) -> Result<(), CliError> {
             }
         }
     }
+    Ok(())
+}
+
+/// Parses a `--build` value.
+fn parse_build(text: &str) -> Result<Build, CliError> {
+    Build::parse(text).ok_or_else(|| CliError::InvalidBuild(text.to_owned()))
+}
+
+/// Searches the list of the installed build, or of `build`, and prints each
+/// result with its state (RF-09, RF-20).
+fn search(query: &str, build: Option<&str>) -> Result<(), CliError> {
+    let build = build.map(parse_build).transpose()?;
+    let list = flagscope_scanner::saved_list(&ScanOptions::for_this_machine()?, build)?;
+    let results = flagscope_core::search(&list.features, query);
+    if results.is_empty() {
+        return Err(CliError::NoMatch {
+            query: query.to_owned(),
+            build: list.build,
+        });
+    }
+    for feature in &results {
+        println!(
+            "{feature} ({})",
+            flagscope_store::feature_state(feature.id)?
+        );
+    }
+    eprintln!(
+        "{}",
+        messages::searched(results.len(), list.build, &list.path)
+    );
+    Ok(())
+}
+
+/// Imports a mach2 list as the list of `build` (RF-08).
+fn import(file: &Path, build: &str) -> Result<(), CliError> {
+    let build = parse_build(build)?;
+    let saved_at = flagscope_scanner::import_mach2(&ScanOptions::for_this_machine()?, file, build)?;
+    eprintln!("{}", messages::imported(build, &saved_at));
     Ok(())
 }
 

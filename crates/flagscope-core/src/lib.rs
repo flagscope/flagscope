@@ -18,6 +18,18 @@ impl fmt::Display for Build {
     }
 }
 
+impl Build {
+    /// Parses a build written `<major>.<revision>`, for example `26100.1`.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (major, revision) = text.split_once('.')?;
+        Some(Self {
+            major: FeatureId::parse(major)?.0,
+            revision: FeatureId::parse(revision)?.0,
+        })
+    }
+}
+
 /// The `#` header of a feature list in `flagscope/feature-lists` (AD-16).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListHeader {
@@ -187,9 +199,98 @@ pub fn read_list<R: io::BufRead>(reader: R) -> io::Result<Vec<Feature>> {
     Ok(features)
 }
 
+/// The features of `features` that match `query`, best match first (RF-09,
+/// AD-34).
+///
+/// When `query` is a feature ID, the feature with that ID comes first. Then
+/// come the features whose lowercased name equals the lowercased query, then
+/// those whose name contains it, then those whose name contains its
+/// characters in order; within each group, shorter names first, then byte
+/// order. Each feature appears once.
+#[must_use]
+pub fn search<'a>(features: &'a [Feature], query: &str) -> Vec<&'a Feature> {
+    let id = FeatureId::parse(query);
+    let query = query.to_lowercase();
+    let mut ranked: Vec<(u8, &Feature)> = features
+        .iter()
+        .filter_map(|feature| {
+            let name = feature.name.to_lowercase();
+            let group = if Some(feature.id) == id {
+                0
+            } else if name == query {
+                1
+            } else if name.contains(&query) {
+                2
+            } else if in_order(&name, &query) {
+                3
+            } else {
+                return None;
+            };
+            Some((group, feature))
+        })
+        .collect();
+    ranked.sort_by(|(a_group, a), (b_group, b)| {
+        (a_group, a.name.len(), &a.name).cmp(&(b_group, b.name.len(), &b.name))
+    });
+    ranked.into_iter().map(|(_, feature)| feature).collect()
+}
+
+/// Whether `name` contains the characters of `query` in order.
+fn in_order(name: &str, query: &str) -> bool {
+    let mut name = name.chars();
+    query.chars().all(|wanted| name.any(|c| c == wanted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn feature(name: &str, id: u32) -> Feature {
+        Feature {
+            name: name.to_owned(),
+            id: FeatureId(id),
+        }
+    }
+
+    #[test]
+    fn search_ranks_id_then_equal_then_piece_then_in_order() {
+        let features = [
+            feature("FileExplorerNavpaneFixes", 40_767_182),
+            feature("ExplorerNav", 1),
+            feature("XExplorerNavY", 2),
+            feature("ExplorerX", 3),
+            feature("Unrelated", 4),
+            feature("40767182", 5),
+        ];
+        let names = |query| {
+            search(&features, query)
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("explorernav"),
+            ["ExplorerNav", "XExplorerNavY", "FileExplorerNavpaneFixes"]
+        );
+        assert_eq!(names("EXPLORERNAVFIX"), ["FileExplorerNavpaneFixes"]);
+        // An ID query finds its entry first, then names made of those digits.
+        assert_eq!(names("40767182"), ["FileExplorerNavpaneFixes", "40767182"]);
+        assert!(names("zzz").is_empty());
+    }
+
+    #[test]
+    fn build_parses_major_and_revision_only() {
+        assert_eq!(
+            Build::parse("26100.1"),
+            Some(Build {
+                major: 26_100,
+                revision: 1
+            })
+        );
+        for text in ["26100", "26100.2314_WNC", "a.1", "1.2.3", ""] {
+            assert_eq!(Build::parse(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn feature_id_accepts_only_unsigned_32_bit_decimals() {
