@@ -1,25 +1,25 @@
 > Status: approved
-> Last updated: 2026-11-27
+> Last updated: 2026-11-28
 > Mode: new-project
 
 # Architecture
 
 ## Overview
 
-flagscope is a Cargo workspace of small crates. Library crates hold all the logic, and binary crates only parse input, call the libraries, and render the output. For the first feature, three library crates form a pipeline: `flagscope-symbols` finds and downloads the symbol file of each system binary, `flagscope-scanner` extracts feature names from those symbol files and the matching IDs from the binaries (AD-12) and orchestrates a full scan, and `flagscope-core` holds the domain types and the mach2 list format they share. The `flagscope-cli` binary crate exposes the scan on the command line. Later features add a crate for the Windows feature store and a crate for the GPUI user interface, without changing the existing crates' boundaries.
+flagscope is a Cargo workspace of small crates. Library crates hold all the logic, and binary crates only parse input, call the libraries, and render the output. For the first feature, three library crates form a pipeline: `flagscope-symbols` finds and downloads the symbol file of each system binary, `flagscope-scanner` extracts feature names from those symbol files and the matching IDs from the binaries (AD-12) and orchestrates a full scan, and `flagscope-core` holds the domain types and the mach2 list format they share. The `flagscope-cli` binary crate exposes the scan on the command line. `flagscope-store` reads the Windows feature store through `ntdll.dll` (AD-27); a later feature adds the GPUI user interface, without changing the existing crates' boundaries.
 
 ## Boundaries
 
 | Crate | Kind | Owns | Must not know about |
 | ----- | ---- | ---- | ------------------- |
-| `flagscope-core` | library | Domain types (`FeatureId`, `FeatureName`, `Build`, `FeatureList`) and the mach2 text format (parse and serialise). No I/O beyond `std::io` readers and writers. | The network, the file system layout, PDBs, Windows APIs, any user interface. |
+| `flagscope-core` | library | Domain types (`FeatureId`, `FeatureName`, `FeatureState`, `Build`, `FeatureList`) and the mach2 text format (parse and serialise). No I/O beyond `std::io` readers and writers. | The network, the file system layout, PDBs, Windows APIs, any user interface. |
 | `flagscope-symbols` | library | Reading the CodeView debug information (PDB name, GUID, age) from PE files; the Microsoft symbol server client (URL, size query, download); the temporary symbol-file directory. | Feature names or IDs, list caching, any user interface. |
 | `flagscope-scanner` | library | Extracting `Name: ID` pairs from a PDB and its binary; the scan pipeline (choosing binaries, estimate, download, extraction, de-duplication, saving the list per build, deleting symbol files); scan progress events. | How progress or results are displayed; the Windows feature store. |
 | `flagscope-cli` | binary (`flagscope`) | Command-line arguments, console output, exit codes, the output file. | Symbol-server details, PDB parsing. It calls `flagscope-scanner`, and uses `flagscope-core` only for the domain types and the list format. |
-| `flagscope-store` (later, `toggle-features-safely`) | library | FFI to the feature configuration functions of `ntdll.dll`, snapshots, revert. | The scanner, any user interface. |
+| `flagscope-store` | library | FFI to the feature configuration functions of `ntdll.dll` and a safe reading API (`read-feature-states`); snapshots and revert (later, `toggle-features-safely`). | The scanner, any user interface. |
 | `flagscope-gui` (later, `desktop-app`) | binary | The GPUI user interface. | Anything below the public APIs of the library crates. |
 
-Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-symbols` and `flagscope-core`; `flagscope-cli` also uses `flagscope-core`. No library crate depends on a binary crate. Library crates do not depend on each other in a cycle.
+Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-symbols` and `flagscope-core`; `flagscope-cli` → `flagscope-store` → `flagscope-core`; `flagscope-cli` also uses `flagscope-core`. No library crate depends on a binary crate. Library crates do not depend on each other in a cycle.
 
 ## Conventions
 
@@ -76,3 +76,7 @@ Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-sym
 | AD-24 | Check pull requests with one GitHub Actions workflow of four jobs, with every tool pinned | `features/contributor-quality-gates/decisions.md` |
 | AD-25 | Check lists with a Python standard-library script in a GitHub Actions workflow of `flagscope/feature-lists` | `features/list-format-check/decisions.md` |
 | AD-26 | A list is every added or modified file in a top-level folder that does not start with a dot | `features/list-format-check/decisions.md` |
+| AD-27 | Create `flagscope-store` now, with the feature state type in `flagscope-core` | `features/read-feature-states/decisions.md` |
+| AD-28 | Declare the two `ntdll.dll` functions ourselves, linked with `raw-dylib`, in one module that allows `unsafe` | `features/read-feature-states/decisions.md` |
+| AD-29 | Read the runtime store: IDs from the all-configurations query, states from the single-feature query | `features/read-feature-states/decisions.md` |
+| AD-30 | One `flagscope state` command, printing `ID: state` lines | `features/read-feature-states/decisions.md` |

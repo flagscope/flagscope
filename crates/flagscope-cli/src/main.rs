@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use flagscope_core::Feature;
+use flagscope_core::{Feature, FeatureId};
 use flagscope_scanner::{ListSource, ScanMode, ScanOptions};
 
 /// Command-line arguments.
@@ -54,6 +54,13 @@ enum Command {
         #[arg(long = "binary", value_name = "NAME")]
         binaries: Vec<String>,
     },
+    /// Print the state of a feature ID as `ID: state`, or of every configured ID
+    /// when no ID is given.
+    State {
+        /// The feature ID, as a decimal number.
+        #[arg(value_name = "ID", allow_hyphen_values = true)]
+        id: Option<String>,
+    },
     /// Copy the scanned list of the installed build into a clone of
     /// flagscope/feature-lists, at <architecture>/<major>/<build>.txt, ready for a pull request.
     Contribute {
@@ -72,6 +79,16 @@ enum CliError {
     OutputExists(PathBuf),
     /// The output file could not be written.
     Output(PathBuf, io::Error),
+    /// The value given as a feature ID is not one.
+    InvalidFeatureId(String),
+    /// The feature store could not be read.
+    Store(flagscope_store::Error),
+}
+
+impl From<flagscope_store::Error> for CliError {
+    fn from(error: flagscope_store::Error) -> Self {
+        Self::Store(error)
+    }
 }
 
 impl From<flagscope_scanner::Error> for CliError {
@@ -98,6 +115,7 @@ fn main() -> ExitCode {
             full,
             binaries,
         ),
+        Command::State { id } => state(id.as_deref()),
         Command::Contribute { repository } => contribute(&repository),
     };
     match result {
@@ -107,6 +125,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prints the state of `id`, or of every configured feature ID.
+fn state(id: Option<&str>) -> Result<(), CliError> {
+    match id {
+        Some(text) => {
+            let id = FeatureId::parse(text)
+                .ok_or_else(|| CliError::InvalidFeatureId(text.to_owned()))?;
+            println!("{id}: {}", flagscope_store::feature_state(id)?);
+        }
+        None => {
+            for (id, state) in flagscope_store::configured_states()? {
+                println!("{id}: {state}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Prepares the saved list of the installed build for a pull request to

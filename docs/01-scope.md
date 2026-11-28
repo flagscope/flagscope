@@ -1,5 +1,5 @@
 > Status: approved
-> Last updated: 2026-11-27
+> Last updated: 2026-11-28
 > Mode: new-project
 
 # Scope
@@ -28,16 +28,17 @@
 
 ## Delivery order
 
-The scope is delivered as eight features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waits for the next cumulative update (2026-11-27). Features 6 to 8 are only named. The next session starts `inspect-features` at Phase 3: propose its slicing, then write its requirements, stories, and plan.
+The scope is delivered as nine features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waits for the next cumulative update (not received on 2026-11-28). Feature 6 has full documents, and its stories are verified (2026-11-28). Features 7 to 9 are only named.
 
 1. `find-feature-ids`: the installed build's feature list (first version). See `docs/features/find-feature-ids/`.
 2. `lighter-scans`: light and targeted scan modes, and reuse of unchanged symbol-file results across scans. (added 2026-11-26; moved before `published-lists` on 2026-11-26, because it changes the scan pipeline again and the full-scan verification of `find-feature-ids` is done once, after it)
 3. `published-lists`: download the list of the installed build (or the nearest build) from `flagscope/feature-lists`, and prepare lists for contribution. (added 2026-11-26)
 4. `contributor-quality-gates`: continuous integration for formatting, linting, tests by level, DCO sign-off, and secret scanning.
 5. `list-format-check`: the automated format check of pull requests to `flagscope/feature-lists`. (added 2026-11-27)
-6. `inspect-features`: read feature states, import mach2 lists, and fuzzy search.
-7. `toggle-features-safely`: change feature states with snapshots, elevation, and revert.
-8. `desktop-app`: GPUI user interface.
+6. `read-feature-states`: read the state of one feature ID and of every ID configured on the machine. See `docs/features/read-feature-states/`. (split from `inspect-features` on 2026-11-28, first because it is the first use of the `ntdll.dll` feature functions and of reading without administrator rights, which `toggle-features-safely` also depends on)
+7. `search-feature-lists`: import mach2 lists, and search by name (fuzzy) or by exact ID. (split from `inspect-features` on 2026-11-28; showing each result's current state joins it to feature 6)
+8. `toggle-features-safely`: change feature states with snapshots, elevation, and revert. Its snapshot must record, for each affected ID, the configuration at the priority flagscope writes (or that there is none), and revert must restore or reset that configuration only. Writing the earlier effective state back would turn a state set by Windows servicing or an experiment into a permanent user override. (added 2026-11-28, from `read-feature-states`, AD-29)
+9. `desktop-app`: GPUI user interface.
 
 ## Out of scope
 
@@ -63,8 +64,8 @@ The first version is done when it **finds the IDs**: it produces the `Name: ID` 
 - The mach2 lists can be reused as data. mach2 and ViVe are both GPL-3.0 (checked through the GitHub API on 2026-11-26). This code does not copy theirs; it only reads their list files. Not reviewed by anyone with legal knowledge.
 - Publishing feature lists (names and IDs derived from Microsoft's public symbols) is acceptable, as mach2 did for years. Not reviewed by anyone with legal knowledge.
 - GPUI is licensed under Apache-2.0, which is compatible with GPL-3.0. Not yet checked against the current GPUI repository. [inferred]
-- `RtlQueryAllFeatureConfigurations` and `RtlSetFeatureConfigurations` are still available in `ntdll.dll` on current builds.
-- Reading feature states does not require administrator rights; changing them does. Not yet observed. [inferred]
+- `RtlQueryAllFeatureConfigurations` and `RtlSetFeatureConfigurations` are still available in `ntdll.dll` on current builds. The query functions (`RtlQueryFeatureConfiguration` and `RtlQueryAllFeatureConfigurations`) were observed working on build 26300.10075 on 2026-11-28 (`read-feature-states`); `RtlSetFeatureConfigurations` is not yet observed.
+- Reading feature states does not require administrator rights; changing them does. Reading was observed at medium integrity, with no elevation prompt, on 2026-11-28 (`read-feature-states`); changing is not yet observed. [inferred]
 - Scanning a build for the first time needs an Internet connection, because the symbol files are downloaded from Microsoft's public symbol server. Reusing a saved list and importing mach2 lists work offline. [inferred]
 - Microsoft's symbol server answers HTTP range requests, and the scanner gets identical results from symbol files that hold only the parts it reads. Observed on 2026-11-26 for `shell32`, `twinui`, `Windows.UI.Xaml`, and `explorer`; a light scan of build 26300.10075 is measured at about 3.1 GB instead of 7.7 GB.
 

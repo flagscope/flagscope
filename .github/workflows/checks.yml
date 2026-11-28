@@ -39,7 +39,7 @@ jobs:
           rustup toolchain install ${{ env.RUST_TOOLCHAIN }} --profile minimal
           rustup default ${{ env.RUST_TOOLCHAIN }}
       - name: Library crates on their own (unit and integration tests)
-        run: cargo test --locked -p flagscope-core -p flagscope-symbols -p flagscope-scanner
+        run: cargo test --locked -p flagscope-core -p flagscope-symbols -p flagscope-scanner -p flagscope-store
       - name: Command-line interface (unit and end-to-end tests)
         run: cargo test --locked -p flagscope-cli
 
