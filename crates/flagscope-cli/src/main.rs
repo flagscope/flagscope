@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use flagscope_core::{Build, Feature, FeatureId};
 use flagscope_scanner::{ListSource, ScanMode, ScanOptions};
+use flagscope_store::{Action, Operation};
 
 /// Command-line arguments.
 #[derive(Debug, Parser)]
@@ -81,6 +82,44 @@ enum Command {
         #[arg(long, value_name = "BUILD")]
         build: String,
     },
+    /// Enable feature IDs, now and after a reboot. Takes a snapshot first and
+    /// asks for administrator rights once.
+    Enable {
+        /// The feature IDs, as decimal numbers.
+        #[arg(value_name = "ID", required = true, allow_hyphen_values = true)]
+        ids: Vec<String>,
+    },
+    /// Disable feature IDs, now and after a reboot. Takes a snapshot first and
+    /// asks for administrator rights once.
+    Disable {
+        /// The feature IDs, as decimal numbers.
+        #[arg(value_name = "ID", required = true, allow_hyphen_values = true)]
+        ids: Vec<String>,
+    },
+    /// Remove flagscope's configuration of feature IDs, so they take the state
+    /// they would have without it. Takes a snapshot first and asks for
+    /// administrator rights once.
+    Reset {
+        /// The feature IDs, as decimal numbers.
+        #[arg(value_name = "ID", required = true, allow_hyphen_values = true)]
+        ids: Vec<String>,
+    },
+    /// List the snapshots taken before each change, newest first.
+    Snapshots,
+    /// Restore what a snapshot recorded. Takes a snapshot first and asks for
+    /// administrator rights once.
+    Revert {
+        /// The snapshot's name, as `flagscope snapshots` lists it.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// The elevated step of a change (AD-37); started by flagscope itself.
+    #[command(hide = true)]
+    Apply {
+        /// The operation file.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
     /// Copy the scanned list of the installed build into a clone of
     /// flagscope/feature-lists, at <architecture>/<major>/<build>.txt, ready for a pull request.
     Contribute {
@@ -105,6 +144,16 @@ enum CliError {
     Store(flagscope_store::Error),
     /// The value given as a build is not one.
     InvalidBuild(String),
+    /// The user declined the elevation prompt.
+    ElevationDeclined,
+    /// The elevated step could not be started.
+    Elevation(io::Error),
+    /// The elevated step failed; its message.
+    Applied(String),
+    /// The elevated step's input is not a valid operation.
+    InvalidOperation(String),
+    /// The value given as a snapshot name cannot be one.
+    InvalidSnapshotName(String),
     /// A search found nothing.
     NoMatch {
         /// The query.
@@ -147,6 +196,12 @@ fn main() -> ExitCode {
         Command::State { id } => state(id.as_deref()),
         Command::Search { query, build } => search(&query, build.as_deref()),
         Command::Import { file, build } => import(&file, &build),
+        Command::Enable { ids } => change(Action::Enable, &ids),
+        Command::Disable { ids } => change(Action::Disable, &ids),
+        Command::Reset { ids } => change(Action::Reset, &ids),
+        Command::Snapshots => list_snapshots(),
+        Command::Revert { name } => revert(&name),
+        Command::Apply { file } => apply(&file),
         Command::Contribute { repository } => contribute(&repository),
     };
     match result {
@@ -210,6 +265,119 @@ fn import(file: &Path, build: &str) -> Result<(), CliError> {
     let build = parse_build(build)?;
     let saved_at = flagscope_scanner::import_mach2(&ScanOptions::for_this_machine()?, file, build)?;
     eprintln!("{}", messages::imported(build, &saved_at));
+    Ok(())
+}
+
+/// `%LOCALAPPDATA%\flagscope`.
+fn data_directory() -> Result<PathBuf, CliError> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|directory| PathBuf::from(directory).join("flagscope"))
+        .ok_or(CliError::Scan(flagscope_scanner::Error::Environment {
+            variable: "LOCALAPPDATA",
+        }))
+}
+
+/// Enables, disables, or resets `ids` through the elevated step (RF-03).
+fn change(action: Action, ids: &[String]) -> Result<(), CliError> {
+    let ids = ids
+        .iter()
+        .map(|text| FeatureId::parse(text).ok_or_else(|| CliError::InvalidFeatureId(text.clone())))
+        .collect::<Result<Vec<_>, _>>()?;
+    run_operation(&Operation::Change(action, ids))
+}
+
+/// Reverts the snapshot `name` through the elevated step (RF-05.2).
+fn revert(name: &str) -> Result<(), CliError> {
+    let operation = Operation::parse(&format!("revert {name}"))
+        .ok_or_else(|| CliError::InvalidSnapshotName(name.to_owned()))?;
+    run_operation(&operation)
+}
+
+/// Writes `operation` for the elevated step, starts it (one elevation
+/// prompt), waits for it, and shows its message (AD-37).
+fn run_operation(operation: &Operation) -> Result<(), CliError> {
+    let operations = data_directory()?.join("operations");
+    let input = operations.join(format!("{}.txt", std::process::id()));
+    let result = input.with_extension("result");
+    fs::create_dir_all(&operations)
+        .and_then(|()| fs::write(&input, format!("{operation}\n")))
+        .map_err(|error| CliError::Output(input.clone(), error))?;
+    let outcome = std::env::current_exe().and_then(|program| {
+        flagscope_store::run_elevated(&program, &format!("apply \"{}\"", input.display()))
+    });
+    let message = fs::read_to_string(&result).unwrap_or_default();
+    let _ = fs::remove_file(&input);
+    let _ = fs::remove_file(&result);
+    match outcome {
+        Ok(0) => {
+            eprint!("{message}");
+            Ok(())
+        }
+        Ok(_) => Err(CliError::Applied(message)),
+        // ERROR_CANCELLED: the user declined the elevation prompt.
+        Err(error) if error.raw_os_error() == Some(1223) => Err(CliError::ElevationDeclined),
+        Err(error) => Err(CliError::Elevation(error)),
+    }
+}
+
+/// The elevated step (AD-37): reads one operation from a file in this user's
+/// operations folder, applies it, and writes its message next to the file.
+fn apply(file: &Path) -> Result<(), CliError> {
+    let data = data_directory()?;
+    let operations = data.join("operations");
+    let outcome = read_operation(file, &operations).and_then(|operation| {
+        flagscope_store::apply(&operation, &data.join("snapshots"))
+            .map(|name| messages::applied(&operation, &name))
+            .map_err(CliError::Store)
+    });
+    let message = match &outcome {
+        Ok(message) => message.clone(),
+        Err(error) => messages::cli_error(error),
+    };
+    // The result is written only next to a valid input file, never at a path
+    // an unelevated program chose freely.
+    if let Some(input) = valid_input(file, &operations) {
+        let _ = fs::write(input.with_extension("result"), format!("{message}\n"));
+    }
+    outcome.map(|message| eprintln!("{message}"))
+}
+
+/// `file` canonicalised, when it is `<digits>.txt` directly inside `operations`.
+fn valid_input(file: &Path, operations: &Path) -> Option<PathBuf> {
+    let file = fs::canonicalize(file).ok()?;
+    let named = file
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit()))
+        && file.extension().is_some_and(|extension| extension == "txt");
+    let inside = file.parent() == Some(fs::canonicalize(operations).ok()?.as_path());
+    (named && inside).then_some(file)
+}
+
+/// The one operation in `file`, which must be a valid input file (AD-37).
+fn read_operation(file: &Path, operations: &Path) -> Result<Operation, CliError> {
+    let invalid =
+        |reason: &str| CliError::InvalidOperation(format!("{}: {reason}", file.display()));
+    let input = valid_input(file, operations)
+        .ok_or_else(|| invalid("not an operation file of flagscope"))?;
+    let text = fs::read_to_string(&input).map_err(|error| invalid(&error.to_string()))?;
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    if line.contains(['\n', '\r']) {
+        return Err(invalid("more than one line"));
+    }
+    Operation::parse(line).ok_or_else(|| invalid("not a valid operation"))
+}
+
+/// Prints the saved snapshots, newest first (RF-05.1).
+fn list_snapshots() -> Result<(), CliError> {
+    let directory = data_directory()?.join("snapshots");
+    let found = flagscope_store::snapshots(&directory)?;
+    if found.is_empty() {
+        eprintln!("{}", messages::no_snapshots(&directory));
+    }
+    for snapshot in &found {
+        println!("{}", messages::snapshot_line(snapshot));
+    }
     Ok(())
 }
 

@@ -276,6 +276,26 @@ pub fn error(error: &Error) -> String {
     }
 }
 
+/// Shown after an operation was applied, with the snapshot taken before it.
+pub fn applied(operation: &flagscope_store::Operation, snapshot: &str) -> String {
+    format!(
+        "Applied `{operation}` in the runtime and boot stores. Snapshot taken before it: {snapshot}. Undo it with `flagscope revert {snapshot}`. Most features take effect after a reboot."
+    )
+}
+
+/// One line of `flagscope snapshots`.
+pub fn snapshot_line(snapshot: &flagscope_store::Snapshot) -> String {
+    format!(
+        "{}  {}  {}",
+        snapshot.name, snapshot.taken, snapshot.operation
+    )
+}
+
+/// Shown when no snapshot exists.
+pub fn no_snapshots(directory: &Path) -> String {
+    format!("No snapshot in {}.", directory.display())
+}
+
 /// Shown after the results of a search (RF-09.3).
 pub fn searched(results: usize, build: Build, list: &Path) -> String {
     format!(
@@ -325,9 +345,25 @@ pub fn cli_error(error: &CliError) -> String {
         CliError::InvalidFeatureId(value) => format!(
             "Error: {value:?} is not a feature ID. A feature ID is a decimal number from 0 to 4294967295."
         ),
-        CliError::Store(error) => format!("Error: cannot read the feature store: {error}."),
+        CliError::Store(error) => format!("Error: feature store operation failed: {error}."),
         CliError::InvalidBuild(value) => format!(
             "Error: {value:?} is not a build. Write a build as <major>.<revision>, for example 26100.1."
+        ),
+        CliError::ElevationDeclined => {
+            "Error: administrator rights were declined. No feature state was changed.".to_owned()
+        }
+        CliError::Elevation(error) => format!(
+            "Error: cannot start the elevated step: {error}. No feature state was changed."
+        ),
+        CliError::Applied(message) if message.trim().is_empty() => {
+            "Error: the elevated step failed without a message. Check `flagscope snapshots` and `flagscope state <ID>`.".to_owned()
+        }
+        CliError::Applied(message) => message.trim_end().to_owned(),
+        CliError::InvalidOperation(reason) => {
+            format!("Error: {reason}. No feature state was changed.")
+        }
+        CliError::InvalidSnapshotName(value) => format!(
+            "Error: {value:?} is not a snapshot name. Run `flagscope snapshots` to list them."
         ),
         CliError::NoMatch { query, build } => {
             format!("No feature in the list of build {build} matches {query:?}.")

@@ -16,7 +16,7 @@ flagscope is a Cargo workspace of small crates. Library crates hold all the logi
 | `flagscope-symbols` | library | Reading the CodeView debug information (PDB name, GUID, age) from PE files; the Microsoft symbol server client (URL, size query, download); the temporary symbol-file directory. | Feature names or IDs, list caching, any user interface. |
 | `flagscope-scanner` | library | Extracting `Name: ID` pairs from a PDB and its binary; the scan pipeline (choosing binaries, estimate, download, extraction, de-duplication, saving the list per build, deleting symbol files); scan progress events; importing mach2 lists and finding the saved list of a build (AD-32). | How progress or results are displayed; the Windows feature store. |
 | `flagscope-cli` | binary (`flagscope`) | Command-line arguments, console output, exit codes, the output file. | Symbol-server details, PDB parsing. It calls `flagscope-scanner` and `flagscope-store`, and uses `flagscope-core` only for the domain types, the list format, and searching a list. |
-| `flagscope-store` | library | FFI to the feature configuration functions of `ntdll.dll` and a safe reading API (`read-feature-states`); snapshots and revert (later, `toggle-features-safely`). | The scanner, any user interface. |
+| `flagscope-store` | library | FFI to the feature configuration functions of `ntdll.dll` and a safe reading API (`read-feature-states`); writing both stores, snapshots, revert, and starting the elevated step (`toggle-features-safely`, AD-35 to AD-37). | The scanner, any user interface. |
 | `flagscope-gui` (later, `desktop-app`) | binary | The GPUI user interface. | Anything below the public APIs of the library crates. |
 
 Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-symbols` and `flagscope-core`; `flagscope-cli` → `flagscope-store` → `flagscope-core`; `flagscope-cli` also uses `flagscope-core`. No library crate depends on a binary crate. Library crates do not depend on each other in a cycle.
@@ -84,3 +84,7 @@ Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-sym
 | AD-32 | Imported lists are saved apart from scanned and downloaded lists, and never replace one | `features/search-feature-lists/decisions.md` |
 | AD-33 | `flagscope search <QUERY>` and `flagscope import <FILE> --build <BUILD>` | `features/search-feature-lists/decisions.md` |
 | AD-34 | A query that is all digits matches an ID and names; ranking is our own code | `features/search-feature-lists/decisions.md` |
+| AD-35 | Write at the User priority, the runtime store through `ntdll.dll` and the boot store through the registry | `features/toggle-features-safely/decisions.md` |
+| AD-36 | Snapshots read the User-priority configuration of each store, and are text files under the user's local application data | `features/toggle-features-safely/decisions.md` |
+| AD-37 | The elevated step is `flagscope apply <FILE>`, started with `ShellExecuteExW` and validated line by line | `features/toggle-features-safely/decisions.md` |
+| AD-38 | Commands `enable`, `disable`, `reset`, `snapshots`, and `revert` | `features/toggle-features-safely/decisions.md` |
