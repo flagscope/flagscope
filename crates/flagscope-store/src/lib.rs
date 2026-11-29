@@ -1,10 +1,15 @@
-//! Reading the Windows feature configuration store through `ntdll.dll`.
-//!
-//! Reads the runtime store, the one the running system uses (AD-29). Needs no
-//! administrator rights (RNF-04.2).
+//! The Windows feature configuration store: reading states through
+//! `ntdll.dll` without administrator rights (AD-29, RNF-04.2), and changing
+//! them with a snapshot first, in an elevated step (AD-35 to AD-37).
 
+mod change;
 mod ffi;
 
+use std::io;
+use std::path::PathBuf;
+
+pub use change::{Action, Operation, Snapshot, apply, snapshots};
+pub use ffi::run_elevated;
 use flagscope_core::{FeatureId, FeatureState};
 
 /// How many times the list of all configurations is read again when it
@@ -25,10 +30,27 @@ pub enum Error {
     /// enabled.
     #[error("feature {0} has an unknown enabled state {1}")]
     UnknownState(FeatureId, u32),
+    /// The boot store's registry key could not be read or written.
+    #[error("the boot store's registry key failed: {0}")]
+    Registry(String),
+    /// A snapshot file could not be read or written.
+    #[error("{path}: {source}")]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The underlying error.
+        source: io::Error,
+    },
+    /// No snapshot has this name.
+    #[error("no snapshot is named {0}")]
+    NoSnapshot(String),
+    /// The snapshot file is not in the format flagscope writes.
+    #[error("the snapshot {0} is not readable")]
+    InvalidSnapshot(String),
 }
 
 /// Reinterprets an `NTSTATUS` as the unsigned value it is written as.
-fn status(status: i32) -> u32 {
+pub(crate) fn status(status: i32) -> u32 {
     u32::from_ne_bytes(status.to_ne_bytes())
 }
 
@@ -82,19 +104,25 @@ pub fn configured_states() -> Result<Vec<(FeatureId, FeatureState)>, Error> {
 /// Every feature ID the runtime store lists a configuration for, sorted, once
 /// each.
 fn configured_ids() -> Result<Vec<FeatureId>, Error> {
+    let mut ids: Vec<_> = all_configurations()?
+        .iter()
+        .map(|c| FeatureId(c.feature_id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Every configuration the runtime store lists.
+pub(crate) fn all_configurations() -> Result<Vec<ffi::Configuration>, Error> {
     let mut last = 0;
     for _ in 0..ATTEMPTS {
         let mut buffer = vec![ffi::Configuration::default(); ffi::count_all() as usize];
         if buffer.is_empty() {
-            return Ok(Vec::new());
+            return Ok(buffer);
         }
         match ffi::query_all(&mut buffer) {
-            Ok(()) => {
-                let mut ids: Vec<_> = buffer.iter().map(|c| FeatureId(c.feature_id)).collect();
-                ids.sort_unstable();
-                ids.dedup();
-                return Ok(ids);
-            }
+            Ok(()) => return Ok(buffer),
             Err(code) => last = code,
         }
     }

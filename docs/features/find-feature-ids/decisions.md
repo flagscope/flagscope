@@ -35,7 +35,7 @@ Alternatives considered:
 - The whole application requires administrator rights through its manifest: simplest, but every download and every parsed file runs elevated, and a parsing bug becomes a privileged one.
 - A Windows service or a permanent elevated helper with inter-process communication: secure, but adds a protocol, an installer, and a resident process to a portable tool.
 Decision: the application always starts unelevated. To apply changes, it starts its own executable elevated (UAC prompt) with a command and an input file; that process takes the snapshot, applies the changes, and exits. Chosen by the user among the alternatives offered.
-Consequences: the scanner never needs elevation (RNF-04.1). The elevated command line is a trust boundary and must validate its input. The design of that command belongs to the `toggle-features-safely` feature.
+Consequences: the scanner never needs elevation (RNF-04.1). The elevated command line is a trust boundary and must validate its input. The design of that command belongs to the `toggle-features-safely` feature (AD-37).
 Status: active
 
 ## AD-04: Accept only GPL-3.0-compatible, pure-Rust dependencies

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 flagscope-core.workspace = true
 thiserror.workspace = true
+windows-registry.workspace = true
 
 [lints]
 workspace = true
