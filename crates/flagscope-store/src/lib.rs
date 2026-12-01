@@ -8,7 +8,7 @@ mod ffi;
 use std::io;
 use std::path::PathBuf;
 
-pub use change::{Action, Operation, Snapshot, apply, snapshots};
+pub use change::{Action, Operation, Snapshot, apply, request, snapshots};
 pub use ffi::run_elevated;
 use flagscope_core::{FeatureId, FeatureState};
 
@@ -47,6 +47,15 @@ pub enum Error {
     /// The snapshot file is not in the format flagscope writes.
     #[error("the snapshot {0} is not readable")]
     InvalidSnapshot(String),
+    /// The user declined the elevation prompt.
+    #[error("administrator rights were declined")]
+    Declined,
+    /// The elevated step could not be started.
+    #[error("cannot start the elevated step: {0}")]
+    Elevation(io::Error),
+    /// The elevated step ran and failed; its message.
+    #[error("{0}")]
+    StepFailed(String),
 }
 
 /// Reinterprets an `NTSTATUS` as the unsigned value it is written as.
@@ -99,6 +108,25 @@ pub fn configured_states() -> Result<Vec<(FeatureId, FeatureState)>, Error> {
         .into_iter()
         .map(|id| feature_state(id).map(|state| (id, state)))
         .collect()
+}
+
+/// Every feature ID with a configuration at the priority flagscope writes
+/// (User, AD-35) in the runtime store, with that configuration's state, sorted
+/// by ID (RF-10.6).
+///
+/// # Errors
+///
+/// Returns [`Error::Status`] when the store cannot be read, and
+/// [`Error::UnknownState`] when a configuration holds an unknown state.
+pub fn user_configured() -> Result<Vec<(FeatureId, FeatureState)>, Error> {
+    let mut found = all_configurations()?
+        .iter()
+        .filter(|c| c.compact_state & 0xF == change::USER)
+        .map(|c| state(c).map(|state| (FeatureId(c.feature_id), state)))
+        .collect::<Result<Vec<_>, _>>()?;
+    found.sort_by_key(|&(id, _)| id);
+    found.dedup_by_key(|&mut (id, _)| id);
+    Ok(found)
 }
 
 /// Every feature ID the runtime store lists a configuration for, sorted, once

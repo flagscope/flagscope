@@ -12,7 +12,7 @@ use flagscope_core::FeatureId;
 use crate::{Error, all_configurations, ffi, status};
 
 /// The priority flagscope writes at: User (AD-35).
-const USER: u32 = 8;
+pub(crate) const USER: u32 = 8;
 /// Registry key of the boot store's User-priority configurations (AD-35).
 const BOOT_OVERRIDES: &str = r"SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8";
 /// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`: a registry key that does not exist.
@@ -33,45 +33,64 @@ pub enum Action {
     Reset,
 }
 
-/// An operation that changes feature states (AD-37).
+impl Action {
+    /// The word that names the action in operation lines and snapshot names.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+            Self::Reset => "reset",
+        }
+    }
+}
+
+/// An operation that changes feature states (AD-37, AD-43).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
-    /// Enable, disable, or reset these IDs.
-    Change(Action, Vec<FeatureId>),
+    /// One or more groups of IDs, each enabled, disabled, or reset; no ID in
+    /// two groups.
+    Change(Vec<(Action, Vec<FeatureId>)>),
     /// Restore what the snapshot with this name recorded.
     Revert(String),
 }
 
 impl Operation {
-    /// Parses one operation line, `enable|disable|reset <ID>...` or
-    /// `revert <snapshot name>`. Anything else, including an empty ID list or
-    /// a snapshot name with characters other than letters, digits, and `-`,
-    /// gives `None`.
+    /// Parses one operation line: `revert <snapshot name>`, or one or more
+    /// groups `enable|disable|reset <ID>...` separated by `; `. Anything else,
+    /// including an empty group, an ID in two groups, or a snapshot name with
+    /// characters other than letters, digits, and `-`, gives `None`.
     #[must_use]
     pub fn parse(line: &str) -> Option<Self> {
-        let mut words = line.split(' ');
-        let action = match words.next()? {
-            "enable" => Action::Enable,
-            "disable" => Action::Disable,
-            "reset" => Action::Reset,
-            "revert" => {
-                let name = words.next()?;
-                let valid = !name.is_empty()
-                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-                return (valid && words.next().is_none()).then(|| Self::Revert(name.to_owned()));
-            }
-            _ => return None,
-        };
-        let ids = words.map(FeatureId::parse).collect::<Option<Vec<_>>>()?;
-        (!ids.is_empty()).then_some(Self::Change(action, ids))
+        if let Some(name) = line.strip_prefix("revert ") {
+            let valid =
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            return valid.then(|| Self::Revert(name.to_owned()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let groups = line
+            .split("; ")
+            .map(|group| {
+                let mut words = group.split(' ');
+                let action = match words.next()? {
+                    "enable" => Action::Enable,
+                    "disable" => Action::Disable,
+                    "reset" => Action::Reset,
+                    _ => return None,
+                };
+                let ids = words
+                    .map(|word| FeatureId::parse(word).filter(|&id| seen.insert(id)))
+                    .collect::<Option<Vec<_>>>()?;
+                (!ids.is_empty()).then_some((action, ids))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self::Change(groups))
     }
 
     /// The word that names the operation in snapshot names.
     fn verb(&self) -> &'static str {
         match self {
-            Self::Change(Action::Enable, _) => "enable",
-            Self::Change(Action::Disable, _) => "disable",
-            Self::Change(Action::Reset, _) => "reset",
+            Self::Change(groups) if groups.len() == 1 => groups[0].0.word(),
+            Self::Change(_) => "change",
             Self::Revert(_) => "revert",
         }
     }
@@ -81,9 +100,15 @@ impl fmt::Display for Operation {
     /// Formats the operation as the line [`Operation::parse`] reads.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Change(_, ids) => {
-                f.write_str(self.verb())?;
-                ids.iter().try_for_each(|id| write!(f, " {id}"))
+            Self::Change(groups) => {
+                for (index, (action, ids)) in groups.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str("; ")?;
+                    }
+                    f.write_str(action.word())?;
+                    ids.iter().try_for_each(|id| write!(f, " {id}"))?;
+                }
+                Ok(())
             }
             Self::Revert(name) => write!(f, "revert {name}"),
         }
@@ -337,18 +362,19 @@ fn load(directory: &Path, name: &str) -> Result<Vec<Entry>, Error> {
 /// written.
 pub fn apply(operation: &Operation, snapshots: &Path) -> Result<String, Error> {
     let target = match operation {
-        Operation::Change(action, ids) => {
-            let written = match action {
-                Action::Enable => Some((2, 0)),
-                Action::Disable => Some((1, 0)),
-                Action::Reset => None,
-            };
-            ids.iter()
-                .flat_map(|&id| {
+        Operation::Change(groups) => groups
+            .iter()
+            .flat_map(|(action, ids)| {
+                let written = match action {
+                    Action::Enable => Some((2, 0)),
+                    Action::Disable => Some((1, 0)),
+                    Action::Reset => None,
+                };
+                ids.iter().flat_map(move |&id| {
                     [Store::Runtime, Store::Boot].map(|store| Entry { id, store, written })
                 })
-                .collect()
-        }
+            })
+            .collect(),
         Operation::Revert(name) => load(snapshots, name)?,
     };
     let mut ids: Vec<_> = target.iter().map(|e| e.id).collect();
@@ -356,6 +382,39 @@ pub fn apply(operation: &Operation, snapshots: &Path) -> Result<String, Error> {
     let name = save(snapshots, operation, &read(&ids)?)?;
     write(&target)?;
     Ok(name)
+}
+
+/// Asks `program`'s elevated step to apply `operation` (AD-37, AD-40): writes
+/// the operation to `<operations>\<process ID>.txt`, starts
+/// `<program> apply <that file>` with one elevation prompt, waits for it, and
+/// returns the message it wrote. Both files are deleted afterwards.
+///
+/// # Errors
+///
+/// Returns [`Error::Declined`] when the user declines the prompt (nothing
+/// changed), [`Error::Elevation`] when the step cannot be started,
+/// [`Error::StepFailed`] with the step's message when it ran and failed, and
+/// [`Error::Io`] when the operation file cannot be written.
+pub fn request(program: &Path, operations: &Path, operation: &Operation) -> Result<String, Error> {
+    let input = operations.join(format!("{}.txt", std::process::id()));
+    let result = input.with_extension("result");
+    fs::create_dir_all(operations)
+        .and_then(|()| fs::write(&input, format!("{operation}\n")))
+        .map_err(|source| Error::Io {
+            path: input.clone(),
+            source,
+        })?;
+    let outcome = ffi::run_elevated(program, &format!("apply \"{}\"", input.display()));
+    let message = fs::read_to_string(&result).unwrap_or_default();
+    let _ = fs::remove_file(&input);
+    let _ = fs::remove_file(&result);
+    match outcome {
+        Ok(0) => Ok(message),
+        Ok(_) => Err(Error::StepFailed(message)),
+        // ERROR_CANCELLED: the user declined the elevation prompt.
+        Err(error) if error.raw_os_error() == Some(1223) => Err(Error::Declined),
+        Err(error) => Err(Error::Elevation(error)),
+    }
 }
 
 /// The snapshots in `directory`, newest first (RF-05.1).
@@ -414,7 +473,14 @@ mod tests {
         let ids = |list: &[u32]| list.iter().copied().map(FeatureId).collect::<Vec<_>>();
         assert_eq!(
             Operation::parse("enable 1 2"),
-            Some(Operation::Change(Action::Enable, ids(&[1, 2])))
+            Some(Operation::Change(vec![(Action::Enable, ids(&[1, 2]))]))
+        );
+        assert_eq!(
+            Operation::parse("enable 1; disable 2 3"),
+            Some(Operation::Change(vec![
+                (Action::Enable, ids(&[1])),
+                (Action::Disable, ids(&[2, 3]))
+            ]))
         );
         assert_eq!(
             Operation::parse("revert 2026-11-28T21-05-03Z-enable"),
@@ -431,10 +497,19 @@ mod tests {
             "revert",
             "revert ..\\x",
             "revert a b",
+            "enable 1; ",
+            "enable 1;disable 2",
+            "enable 1; disable 1",
+            "enable 1 1",
         ] {
             assert_eq!(Operation::parse(line), None, "{line:?}");
         }
-        let operation = Operation::Change(Action::Reset, ids(&[7]));
+        let operation = Operation::Change(vec![
+            (Action::Reset, ids(&[7])),
+            (Action::Enable, ids(&[8])),
+        ]);
+        assert_eq!(operation.to_string(), "reset 7; enable 8");
+        assert_eq!(operation.verb(), "change");
         assert_eq!(Operation::parse(&operation.to_string()), Some(operation));
     }
 

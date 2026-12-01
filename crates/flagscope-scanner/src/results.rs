@@ -1,10 +1,12 @@
 //! Results of reading each distinct symbol file, kept between scans so that
 //! an unchanged symbol file is never downloaded again (RF-17.1, AD-20).
 
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
+use flagscope_core::FeatureId;
 use flagscope_symbols::PdbReference;
 
 use crate::Extraction;
@@ -36,6 +38,47 @@ pub(crate) fn load(directory: &Path, reference: &PdbReference) -> Option<Extract
         features,
         unreadable,
     })
+}
+
+/// The components of every feature in the stored results of `directory`: the
+/// names of the symbol files that hold it, without `.pdb`, sorted and distinct
+/// (AD-49). A missing directory or an unreadable file adds nothing.
+pub(crate) fn components(directory: &Path) -> HashMap<FeatureId, Vec<String>> {
+    let mut found: HashMap<FeatureId, BTreeSet<String>> = HashMap::new();
+    let Ok(entries) = fs::read_dir(directory) else {
+        return HashMap::new();
+    };
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        // `<pdb>_<guid+age>_<pdb>.txt`, as `path` names it.
+        let Some(component) = file
+            .to_str()
+            .and_then(|name| name.strip_suffix(".txt"))
+            .and_then(|name| name.split_once(".pdb_"))
+            .map(|(component, _)| component.to_owned())
+        else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        if !text.starts_with(TITLE) {
+            continue;
+        }
+        let Ok(features) = flagscope_core::read_list(text.as_bytes()) else {
+            continue;
+        };
+        for feature in features {
+            found
+                .entry(feature.id)
+                .or_default()
+                .insert(component.clone());
+        }
+    }
+    found
+        .into_iter()
+        .map(|(id, components)| (id, components.into_iter().collect()))
+        .collect()
 }
 
 /// Stores a result, writing a temporary file first so that an interrupted
@@ -92,6 +135,42 @@ mod tests {
 
         fs::write(path(&directory, &reference), "not a result\n").unwrap();
         assert_eq!(load(&directory, &reference), None);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn components_map_each_feature_to_its_symbol_files() {
+        let directory =
+            std::env::temp_dir().join(format!("flagscope-components-test-{}", std::process::id()));
+        assert!(components(&directory).is_empty());
+        let result = |file_name: &str, features: &[(&str, u32)]| {
+            let reference = PdbReference {
+                file_name: file_name.to_owned(),
+                guid: [3; 16],
+                age: 2,
+            };
+            let extraction = Extraction {
+                features: features
+                    .iter()
+                    .map(|&(name, id)| Feature {
+                        name: name.to_owned(),
+                        id: FeatureId(id),
+                    })
+                    .collect(),
+                unreadable: Vec::new(),
+            };
+            save(&directory, &reference, &extraction).unwrap();
+        };
+        result("PrintWorkflowService.pdb", &[("1001620794", 62_763_728)]);
+        result("shell32.pdb", &[("Shared", 7), ("Only", 8)]);
+        result("explorer.pdb", &[("Shared", 7)]);
+        fs::write(directory.join("notes.txt"), "not a result\n").unwrap();
+
+        let found = components(&directory);
+        assert_eq!(found[&FeatureId(62_763_728)], ["PrintWorkflowService"]);
+        assert_eq!(found[&FeatureId(7)], ["explorer", "shell32"]);
+        assert_eq!(found[&FeatureId(8)], ["shell32"]);
+        assert_eq!(found.len(), 3);
         fs::remove_dir_all(&directory).unwrap();
     }
 }

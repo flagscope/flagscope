@@ -6,7 +6,7 @@
 
 ## Overview
 
-flagscope is a Cargo workspace of small crates. Library crates hold all the logic, and binary crates only parse input, call the libraries, and render the output. For the first feature, three library crates form a pipeline: `flagscope-symbols` finds and downloads the symbol file of each system binary, `flagscope-scanner` extracts feature names from those symbol files and the matching IDs from the binaries (AD-12) and orchestrates a full scan, and `flagscope-core` holds the domain types and the mach2 list format they share. The `flagscope-cli` binary crate exposes the scan on the command line. `flagscope-store` reads the Windows feature store through `ntdll.dll` (AD-27); a later feature adds the GPUI user interface, without changing the existing crates' boundaries.
+flagscope is a Cargo workspace of small crates. Library crates hold all the logic, and binary crates only parse input, call the libraries, and render the output. For the first feature, three library crates form a pipeline: `flagscope-symbols` finds and downloads the symbol file of each system binary, `flagscope-scanner` extracts feature names from those symbol files and the matching IDs from the binaries (AD-12) and orchestrates a full scan, and `flagscope-core` holds the domain types and the mach2 list format they share. The `flagscope-cli` binary crate exposes the scan on the command line. `flagscope-store` reads the Windows feature store through `ntdll.dll` (AD-27); `flagscope-gui` is the GPUI user interface (AD-39), without changing the existing crates' boundaries.
 
 ## Boundaries
 
@@ -17,9 +17,9 @@ flagscope is a Cargo workspace of small crates. Library crates hold all the logi
 | `flagscope-scanner` | library | Extracting `Name: ID` pairs from a PDB and its binary; the scan pipeline (choosing binaries, estimate, download, extraction, de-duplication, saving the list per build, deleting symbol files); scan progress events; importing mach2 lists and finding the saved list of a build (AD-32). | How progress or results are displayed; the Windows feature store. |
 | `flagscope-cli` | binary (`flagscope`) | Command-line arguments, console output, exit codes, the output file. | Symbol-server details, PDB parsing. It calls `flagscope-scanner` and `flagscope-store`, and uses `flagscope-core` only for the domain types, the list format, and searching a list. |
 | `flagscope-store` | library | FFI to the feature configuration functions of `ntdll.dll` and a safe reading API (`read-feature-states`); writing both stores, snapshots, revert, and starting the elevated step (`toggle-features-safely`, AD-35 to AD-37). | The scanner, any user interface. |
-| `flagscope-gui` (later, `desktop-app`) | binary | The GPUI user interface. | Anything below the public APIs of the library crates. |
+| `flagscope-gui` | binary (`flagscope-gui`) | The GPUI user interface (`gui-features`, `gui-snapshots`, `gui-lists`; AD-39), its translation resources (AD-41). | Anything below the public APIs of the library crates. |
 
-Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-symbols` and `flagscope-core`; `flagscope-cli` → `flagscope-store` → `flagscope-core`; `flagscope-cli` also uses `flagscope-core`. No library crate depends on a binary crate. Library crates do not depend on each other in a cycle.
+Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-symbols` and `flagscope-core`; `flagscope-cli` → `flagscope-store` → `flagscope-core`; `flagscope-gui` → `flagscope-scanner`, `flagscope-store`, and `flagscope-core`; `flagscope-cli` also uses `flagscope-core`. No library crate depends on a binary crate. Library crates do not depend on each other in a cycle.
 
 ## Conventions
 
@@ -88,3 +88,14 @@ Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-sym
 | AD-36 | Snapshots read the User-priority configuration of each store, and are text files under the user's local application data | `features/toggle-features-safely/decisions.md` |
 | AD-37 | The elevated step is `flagscope apply <FILE>`, started with `ShellExecuteExW` and validated line by line | `features/toggle-features-safely/decisions.md` |
 | AD-38 | Commands `enable`, `disable`, `reset`, `snapshots`, and `revert` | `features/toggle-features-safely/decisions.md` |
+| AD-39 | A `flagscope-gui` binary crate on `gpui` 0.2.2, pinned exactly | `features/gui-features/decisions.md` |
+| AD-40 | The request for the elevated step moves into `flagscope-store`; the elevated step stays in `flagscope.exe` | `features/gui-features/decisions.md` |
+| AD-41 | Translation resources are `key = text` files embedded at build time, chosen by `FLAGSCOPE_LANG` | `features/gui-features/decisions.md` |
+| AD-42 | The list is a `uniform_list`, and the search field starts from GPUI's own text input example | `features/gui-features/decisions.md` |
+| AD-43 | One operation can hold several groups of changes | `features/gui-features/decisions.md` |
+| AD-44 | The window has no screen-reader support while it is built on GPUI 0.2.2 | `features/gui-features/decisions.md` |
+| AD-45 | A row shows its state as a label and changes it through a "⋯" menu; an unlisted ID searched for gets a row | `features/gui-features/decisions.md` |
+| AD-46 | The window follows Zed's interface, in Zed's One Light and One Dark colours | `features/gui-features/decisions.md` |
+| AD-47 | The window draws its own title bar | `features/gui-features/decisions.md` |
+| AD-48 | The theme follows the Windows app mode, with no setting of its own | `features/gui-features/decisions.md` |
+| AD-49 | A feature's components come from the stored scan results, not from the list | `features/gui-features/decisions.md` |

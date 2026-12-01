@@ -1,0 +1,20 @@
+[package]
+name = "flagscope-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "flagscope-gui"
+path = "src/main.rs"
+
+[dependencies]
+flagscope-core.workspace = true
+flagscope-scanner.workspace = true
+flagscope-store.workspace = true
+gpui.workspace = true
+
+[lints]
+workspace = true
