@@ -27,6 +27,7 @@ The decisions that govern this repository live in `docs/`. Read them before chan
 | `docs/features/read-feature-states/` | requirements, stories, plan, and decisions of reading feature states |
 | `docs/features/search-feature-lists/` | requirements, stories, plan, and decisions of importing mach2 lists and searching lists |
 | `docs/features/toggle-features-safely/` | requirements, stories, plan, and decisions of changing feature states with snapshots and revert |
+| `docs/features/gui-features/` | requirements, stories, plan, and decisions of the desktop window's Features and Changed by you sections |
 
 Inside each feature folder the files are `requirements.md`, `stories.md`, `plan.md`, and `decisions.md`.
 
@@ -37,3 +38,4 @@ File and directory names are in English, like everything else in this repository
 - No code without a story in `docs/features/<slug>/stories.md`.
 - Any decision someone could later want to reverse goes in its feature's decisions file (decisions.md).
 - A criterion is verified by observation. What could not be observed is recorded as blocked, not as passed.
+- Design work on the desktop app (`desktop-app`) uses the matching `better-*` skill for each aspect (`better-layout`, `better-typography`, `better-colors`, `better-ui`, `better-motion`, `better-writing`, `better-accessibility`), and `better-interface` for a complete review before a screen is presented or a story is closed. The skills come from https://jakub.kr/skills. (stated by the user, 2026-11-29)

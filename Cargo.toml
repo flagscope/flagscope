@@ -16,6 +16,7 @@ flagscope-core = { path = "crates/flagscope-core" }
 flagscope-symbols = { path = "crates/flagscope-symbols" }
 flagscope-scanner = { path = "crates/flagscope-scanner" }
 flagscope-store = { path = "crates/flagscope-store" }
+gpui = "=0.2.2"
 ms-pdb = "0.1.22"
 object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "std"] }
 thiserror = "2.0.21"

@@ -27,6 +27,14 @@ use std::path::{Path, PathBuf};
 
 use flagscope_core::{Feature, FeatureId};
 
+/// The Windows components that hold each feature, by feature ID: the names of
+/// the symbol files whose stored scan results list it (RF-10.8, AD-49). Empty
+/// when this machine has no stored results.
+#[must_use]
+pub fn components(options: &ScanOptions) -> std::collections::HashMap<FeatureId, Vec<String>> {
+    results::components(&options.results_directory)
+}
+
 /// Errors returned by this crate.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

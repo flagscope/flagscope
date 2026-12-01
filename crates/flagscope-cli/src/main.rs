@@ -283,7 +283,7 @@ fn change(action: Action, ids: &[String]) -> Result<(), CliError> {
         .iter()
         .map(|text| FeatureId::parse(text).ok_or_else(|| CliError::InvalidFeatureId(text.clone())))
         .collect::<Result<Vec<_>, _>>()?;
-    run_operation(&Operation::Change(action, ids))
+    run_operation(&Operation::Change(vec![(action, ids)]))
 }
 
 /// Reverts the snapshot `name` through the elevated step (RF-05.2).
@@ -296,27 +296,17 @@ fn revert(name: &str) -> Result<(), CliError> {
 /// Writes `operation` for the elevated step, starts it (one elevation
 /// prompt), waits for it, and shows its message (AD-37).
 fn run_operation(operation: &Operation) -> Result<(), CliError> {
+    let program = std::env::current_exe().map_err(CliError::Elevation)?;
     let operations = data_directory()?.join("operations");
-    let input = operations.join(format!("{}.txt", std::process::id()));
-    let result = input.with_extension("result");
-    fs::create_dir_all(&operations)
-        .and_then(|()| fs::write(&input, format!("{operation}\n")))
-        .map_err(|error| CliError::Output(input.clone(), error))?;
-    let outcome = std::env::current_exe().and_then(|program| {
-        flagscope_store::run_elevated(&program, &format!("apply \"{}\"", input.display()))
-    });
-    let message = fs::read_to_string(&result).unwrap_or_default();
-    let _ = fs::remove_file(&input);
-    let _ = fs::remove_file(&result);
-    match outcome {
-        Ok(0) => {
+    match flagscope_store::request(&program, &operations, operation) {
+        Ok(message) => {
             eprint!("{message}");
             Ok(())
         }
-        Ok(_) => Err(CliError::Applied(message)),
-        // ERROR_CANCELLED: the user declined the elevation prompt.
-        Err(error) if error.raw_os_error() == Some(1223) => Err(CliError::ElevationDeclined),
-        Err(error) => Err(CliError::Elevation(error)),
+        Err(flagscope_store::Error::Declined) => Err(CliError::ElevationDeclined),
+        Err(flagscope_store::Error::Elevation(error)) => Err(CliError::Elevation(error)),
+        Err(flagscope_store::Error::StepFailed(message)) => Err(CliError::Applied(message)),
+        Err(error) => Err(CliError::Store(error)),
     }
 }
 
