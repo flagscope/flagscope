@@ -99,3 +99,4 @@ Dependency direction: `flagscope-cli` → `flagscope-scanner` → `flagscope-sym
 | AD-47 | The window draws its own title bar | `features/gui-features/decisions.md` |
 | AD-48 | The theme follows the Windows app mode, with no setting of its own | `features/gui-features/decisions.md` |
 | AD-49 | A feature's components come from the stored scan results, not from the list | `features/gui-features/decisions.md` |
+| AD-50 | Find the nearest published build with one listing request, and offer its list instead of downloading it | `features/published-lists/decisions.md` |

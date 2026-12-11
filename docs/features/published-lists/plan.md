@@ -24,3 +24,5 @@
 - HU-08 may stay blocked for weeks, until the next cumulative update.
 - Without automated checks in `flagscope/feature-lists`, reviewers check contributed lists by reading them. On 2026-11-27 the user decided to add an automated format check to that repository (path matches the header, AD-16 header, `Name: ID` lines, sorted, unique names). It was built and verified as the feature `list-format-check` (HU-18, HU-19), merged on 2026-11-27.
 - GitHub limits unauthenticated API requests to 60 per hour per IP address. Finding the nearest build lists a folder through that API, at most one request per run.
+- The folder listing shows at most 1,000 entries per folder and is not paginated. A major build with more published revisions than that could hide the nearest one from the choice (AD-50, `shortcut:` comment in the code).
+- The listing can show a revision that `raw.githubusercontent.com` still answers with 404, for a few minutes after a merge, as for the exact list. The installed revision is excluded from the nearest choice (AD-50), so an offer can name another revision, or none, until the raw file is served. Repeating the command later gives the settled answer.

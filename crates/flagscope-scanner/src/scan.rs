@@ -59,6 +59,12 @@ pub struct ScanOptions {
     pub results_directory: PathBuf,
     /// Base URL of the published lists (RF-14, AD-23).
     pub published_lists_url: String,
+    /// Base URL of the contents API of `flagscope/feature-lists`, which lists
+    /// the published lists of a major build (AD-50).
+    pub published_listing_url: String,
+    /// Use the published list of the nearest build when the installed build has
+    /// none, instead of offering it and stopping (RF-15.2).
+    pub use_nearest: bool,
     /// The symbol server to download from.
     pub server: SymbolServer,
 }
@@ -89,6 +95,8 @@ impl ScanOptions {
             imported_directory: data.join("imported"),
             results_directory: data.join("results"),
             published_lists_url: published::FEATURE_LISTS_URL.to_owned(),
+            published_listing_url: published::FEATURE_LISTS_CONTENTS_URL.to_owned(),
+            use_nearest: false,
             server: SymbolServer::microsoft(),
         })
     }
@@ -752,6 +760,10 @@ pub enum ListSource {
     /// Downloaded from `flagscope/feature-lists` and saved for later runs;
     /// nothing was scanned (RF-14).
     Published(Box<ListHeader>),
+    /// Downloaded from `flagscope/feature-lists` for the nearest published build,
+    /// which is not the installed build. Not saved, so the next run offers it
+    /// again (RF-15.2, AD-50). The header names the nearest build.
+    Nearest(Box<ListHeader>),
     /// Produced by a scan now, and saved for later runs.
     Scanned(Box<ScanReport>),
     /// Produced by a targeted scan of some binaries only; not saved
@@ -766,23 +778,72 @@ pub struct FeatureList {
     pub build: Build,
     /// The features, sorted by name.
     pub features: Vec<Feature>,
-    /// Where the list is saved.
+    /// Where the list of the installed build is saved. Nothing is written there
+    /// for a nearest-build list.
     pub saved_at: PathBuf,
     /// Whether the list was loaded or scanned.
     pub source: ListSource,
 }
 
+/// Maps an error of the published lists to the error the user sees.
+fn published_error(error: published::PublishedError) -> Error {
+    match error {
+        published::PublishedError::Unreachable { url, reason } => {
+            Error::PublishedUnreachable { url, reason }
+        }
+        published::PublishedError::Invalid { url, reason } => {
+            Error::PublishedInvalid { url, reason }
+        }
+    }
+}
+
+/// The published list of the nearest build to `installed` (RF-15), for a build
+/// that has no published list of its own. Without `use_nearest` the nearest
+/// build is offered as an error and nothing is downloaded (RF-15.2). The list
+/// is not saved, so the next run offers it again (AD-50).
+fn nearest_published(
+    options: &ScanOptions,
+    installed: Build,
+) -> Result<Option<FeatureList>, Error> {
+    let listed = published::listed_builds(&options.published_listing_url, installed.major)
+        .map_err(published_error)?;
+    let Some(nearest) = published::nearest(&listed, installed) else {
+        return Ok(None);
+    };
+    if !options.use_nearest {
+        return Err(Error::NearestOffered { installed, nearest });
+    }
+    // Listed but not served yet: a failure, not a reason to scan (AD-23).
+    let list = published::fetch(&options.published_lists_url, nearest)
+        .map_err(published_error)?
+        .ok_or_else(|| Error::PublishedUnreachable {
+            url: published::url(&options.published_lists_url, nearest),
+            reason: "the list is listed but not available yet".to_owned(),
+        })?;
+    Ok(Some(FeatureList {
+        build: installed,
+        features: list.features,
+        saved_at: lists::path(&options.lists_directory, installed),
+        source: ListSource::Nearest(Box::new(list.header)),
+    }))
+}
+
 /// Returns the feature list of the installed build. Without `rescan`, the
 /// sources are tried in this order (RF-14.1): the list saved on this machine
-/// (RF-07.1), the list published in `flagscope/feature-lists` (RF-14), and a
-/// new scan. A downloaded or scanned list is saved for later runs; `rescan`
-/// always scans (RF-07.2). A targeted scan ([`ScanOptions::binaries`]) always scans
-/// and never saves (RF-16.4).
+/// (RF-07.1), the list published in `flagscope/feature-lists` for the installed
+/// build (RF-14), the list of the nearest published build (RF-15, used only with
+/// [`ScanOptions::use_nearest`]), and a new scan. A downloaded or scanned list is
+/// saved for later runs, except a nearest-build list (AD-50); `rescan` always
+/// scans (RF-07.2). A targeted scan ([`ScanOptions::binaries`]) always scans and
+/// never saves (RF-16.4).
 ///
 /// # Errors
 ///
 /// Returns the errors of [`scan_installed_build`], and [`Error::Io`] if the
-/// saved list cannot be read or the new one cannot be saved.
+/// saved list cannot be read or the new one cannot be saved. Returns
+/// [`Error::NearestOffered`] when only the nearest build is published and
+/// [`ScanOptions::use_nearest`] is not set, and the published-list errors when
+/// `flagscope/feature-lists` cannot be read or answers with an invalid list.
 pub fn feature_list(
     options: &ScanOptions,
     rescan: bool,
@@ -809,14 +870,7 @@ pub fn feature_list(
     }
     if !rescan {
         let published =
-            published::fetch(&options.published_lists_url, build).map_err(|error| match error {
-                published::PublishedError::Unreachable { url, reason } => {
-                    Error::PublishedUnreachable { url, reason }
-                }
-                published::PublishedError::Invalid { url, reason } => {
-                    Error::PublishedInvalid { url, reason }
-                }
-            })?;
+            published::fetch(&options.published_lists_url, build).map_err(published_error)?;
         if let Some(list) = published {
             lists::save(&saved_at, &list.header, lists::PUBLISHED, &list.features)?;
             return Ok(FeatureList {
@@ -825,6 +879,9 @@ pub fn feature_list(
                 saved_at,
                 source: ListSource::Published(Box::new(list.header)),
             });
+        }
+        if let Some(list) = nearest_published(options, build)? {
+            return Ok(list);
         }
     }
     let report = scan_installed_build(options, observer)?;
