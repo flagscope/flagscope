@@ -90,6 +90,16 @@ pub enum Error {
         /// What is wrong with it.
         reason: String,
     },
+    /// No list is published for the installed build, but one is for its nearest
+    /// build, and the caller did not choose that list (RF-15.2). Nothing was
+    /// downloaded or saved.
+    #[error("no list is published for build {installed}; build {nearest} is the nearest one")]
+    NearestOffered {
+        /// The installed build.
+        installed: flagscope_core::Build,
+        /// The nearest published build, which is not the installed build.
+        nearest: flagscope_core::Build,
+    },
     /// The installed build has no saved list.
     #[error("no list is saved at {path}")]
     NoSavedList {

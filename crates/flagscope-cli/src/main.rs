@@ -31,8 +31,9 @@ struct Cli {
 enum Command {
     /// Print the feature list of the installed build as `Name: ID` lines.
     ///
-    /// Uses the list saved by an earlier scan of the same build; scans the build
-    /// only when no list is saved or when asked to.
+    /// Uses the list saved for the build, or else the list published in
+    /// flagscope/feature-lists; scans the build only when neither exists or when
+    /// asked to.
     Scan {
         /// Also write the list to this file, one `Name: ID` line per feature.
         #[arg(long, value_name = "FILE")]
@@ -54,6 +55,11 @@ enum Command {
         /// Repeat to name several. The list is not saved as the list of the build.
         #[arg(long = "binary", value_name = "NAME")]
         binaries: Vec<String>,
+        /// When the installed build has no published list, use the list of the
+        /// nearest published build. That list is not saved as the list of the
+        /// installed build. Conflicts with --rescan, --binary, and --keep-symbol-files.
+        #[arg(long, conflicts_with_all = ["rescan", "binaries", "keep_symbol_files"])]
+        use_nearest: bool,
     },
     /// Print the state of a feature ID as `ID: state`, or of every configured ID
     /// when no ID is given.
@@ -185,6 +191,7 @@ fn main() -> ExitCode {
             keep_symbol_files,
             full,
             binaries,
+            use_nearest,
         } => scan(
             output.as_deref(),
             overwrite,
@@ -192,6 +199,7 @@ fn main() -> ExitCode {
             keep_symbol_files,
             full,
             binaries,
+            use_nearest,
         ),
         Command::State { id } => state(id.as_deref()),
         Command::Search { query, build } => search(&query, build.as_deref()),
@@ -389,6 +397,7 @@ fn scan(
     keep_symbol_files: bool,
     full: bool,
     binaries: Vec<String>,
+    use_nearest: bool,
 ) -> Result<(), CliError> {
     // Checked before scanning so that a scan of almost an hour is not lost at the end.
     if let Some(path) = output
@@ -404,6 +413,7 @@ fn scan(
         options.mode = ScanMode::Full;
     }
     options.binaries = binaries;
+    options.use_nearest = use_nearest;
     // Keeping symbol files only makes sense for a scan that downloads them.
     let rescan = rescan || keep_symbol_files;
     let build = flagscope_scanner::installed_build()?;
@@ -432,6 +442,7 @@ fn scan(
     match &list.source {
         ListSource::Saved => eprintln!("{}", messages::loaded(&list)),
         ListSource::Published(header) => eprintln!("{}", messages::published(&list, header)),
+        ListSource::Nearest(header) => eprintln!("{}", messages::nearest_used(&list, header)),
         ListSource::Scanned(report) | ListSource::Targeted(report) => {
             let kept = keep_symbol_files.then_some(report.symbol_directory.as_path());
             let mode = options.effective_mode();
@@ -474,4 +485,32 @@ fn write_output(path: &Path, features: &[Feature], overwrite: bool) -> Result<()
         return Err(output_error(error));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    use super::*;
+
+    #[test]
+    fn the_command_line_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn use_nearest_conflicts_with_rescan_binary_and_keep_symbol_files() {
+        let conflicts: [&[&str]; 3] = [
+            &["--rescan"],
+            &["--binary", "explorer.exe"],
+            &["--keep-symbol-files"],
+        ];
+        for extra in conflicts {
+            let args = ["flagscope", "scan", "--use-nearest"]
+                .into_iter()
+                .chain(extra.iter().copied());
+            assert!(Cli::try_parse_from(args).is_err(), "{extra:?}");
+        }
+        assert!(Cli::try_parse_from(["flagscope", "scan", "--use-nearest"]).is_ok());
+    }
 }

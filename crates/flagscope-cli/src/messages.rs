@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use flagscope_core::{Build, ListHeader};
-use flagscope_scanner::{Error, Estimate, FeatureList, Progress, ScanMode, ScanReport};
+use flagscope_scanner::{Error, Estimate, FeatureList, ListSource, Progress, ScanMode, ScanReport};
 
 use crate::CliError;
 
@@ -120,15 +120,39 @@ pub fn starting(
     } else {
         format!(
             "Getting the feature list of Windows build {build}: the list saved on this machine, \
-             or else the list published in flagscope/feature-lists, or else a scan of the build, \
-             which downloads symbol files and can take a while."
+             or else the list published in flagscope/feature-lists. If that build is not \
+             published, the nearest published build is offered when there is one, or else the \
+             build is scanned, which downloads symbol files and can take a while."
         )
     }
 }
 
-/// The first line of a result.
+/// The first line of a result. A nearest-build list is named as not being the
+/// installed build (RF-15.2, AD-50).
 pub fn build_line(list: &FeatureList) -> String {
+    if let ListSource::Nearest(header) = &list.source {
+        return format!(
+            "Feature list of build {nearest}, the nearest published build. It is NOT the list \
+             of the installed build {installed}.",
+            nearest = header.build,
+            installed = list.build,
+        );
+    }
     format!("Windows build {}", list.build)
+}
+
+/// Shown after the list of the nearest published build, which states again the
+/// build it belongs to (RF-15.2, AD-50).
+pub fn nearest_used(list: &FeatureList, header: &ListHeader) -> String {
+    format!(
+        "{features} features in build {nearest}, from flagscope/feature-lists. Build {nearest} \
+         is NOT the installed build {installed}.\n\
+         No symbol file was downloaded. The list is not saved as the list of build {installed}, \
+         so the next run offers it again. Pass --rescan to scan build {installed}.",
+        features = list.features.len(),
+        nearest = header.build,
+        installed = list.build,
+    )
 }
 
 /// Shown after a list downloaded from flagscope/feature-lists (RF-14.3).
@@ -229,12 +253,16 @@ pub fn error(error: &Error) -> String {
     match error {
         Error::PublishedUnreachable { url, reason } => format!(
             "Error: cannot reach flagscope/feature-lists ({url}): {reason}.\n\
-             Check the network connection and run the command again. No list was saved."
+             Check the network connection and run the command again. GitHub limits anonymous \
+             requests to 60 per hour per IP address, so retrying does not help until the limit \
+             resets. Pass --rescan to skip the published lists and scan the build instead, which \
+             downloads symbol files and can take a while. No list was saved."
         ),
         Error::PublishedInvalid { url, reason } => format!(
-            "Error: the list published in flagscope/feature-lists ({url}) is not valid for this \
-             build: {reason}. It was not used. Pass --rescan to scan the build yourself, and \
-             report the problem in flagscope/feature-lists. No list was saved."
+            "Error: the list published in flagscope/feature-lists at {url} is not a valid list \
+             for the build its file name gives: {reason}. It was not used. Pass --rescan to scan \
+             the build yourself, and report the problem in flagscope/feature-lists. No list was \
+             saved."
         ),
         Error::NoSavedList { path } => format!(
             "Error: no list is saved for this build ({}). Run `flagscope scan` first. \
@@ -251,6 +279,14 @@ pub fn error(error: &Error) -> String {
             "Error: {} already exists. The list may already be in flagscope/feature-lists; \
              to replace it, delete the file first. Nothing was written.",
             path.display()
+        ),
+        Error::NearestOffered { installed, nearest } => format!(
+            "No list is published in flagscope/feature-lists for the installed build {installed}, \
+             but build {nearest} is the nearest one. Build {nearest} is NOT the installed build \
+             {installed}, so its features can differ.\n\
+             Pass --use-nearest to use the list of build {nearest}, or --rescan to scan build \
+             {installed}, which downloads symbol files and can take a while. Nothing was \
+             downloaded or saved."
         ),
         Error::NoListForBuild { build } => format!(
             "Error: no list is saved for build {build}. Run `flagscope scan` for the installed build, or `flagscope import <FILE> --build {build}` for a mach2 list."
@@ -367,6 +403,44 @@ pub fn cli_error(error: &CliError) -> String {
         ),
         CliError::NoMatch { query, build } => {
             format!("No feature in the list of build {build} matches {query:?}.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreachable_repository_names_the_rescan_way_out() {
+        let text = error(&Error::PublishedUnreachable {
+            url: "https://api.github.com/repos/flagscope/feature-lists/contents/x64/26300"
+                .to_owned(),
+            reason: "HTTP status 403".to_owned(),
+        });
+        assert!(text.contains("--rescan"), "{text}");
+    }
+
+    #[test]
+    fn the_offer_names_both_builds_and_both_options() {
+        let installed = Build {
+            major: 26_300,
+            revision: 10_075,
+        };
+        let nearest = Build {
+            major: 26_300,
+            revision: 10_070,
+        };
+        let text = error(&Error::NearestOffered { installed, nearest });
+        for part in [
+            "26300.10075",
+            "26300.10070",
+            "NOT the installed build",
+            "--use-nearest",
+            "--rescan",
+            "Nothing was downloaded or saved",
+        ] {
+            assert!(text.contains(part), "{part}");
         }
     }
 }

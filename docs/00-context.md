@@ -56,6 +56,7 @@ General software-engineering terms follow ISO/IEC/IEEE 24765:2017. Rust and Carg
 - **Feature state**: the configuration the store holds for an ID: default, enabled, or disabled.
 - **Feature list**: `Name: ID` mapping for one Windows build.
 - **Build**: Windows version identified as `major.revision`, for example `26100.2314`.
+- **Nearest build**: the published build of the same major build whose revision is closest to the installed revision (RF-15). It is not the installed build.
 - **PDB**: debug-symbol file published by Microsoft on its symbol server. It contains the feature names and IDs.
 - **Scanner**: process that produces the feature list of a build from the PDBs of its binaries.
 - **Snapshot**: record of the feature states taken before a change, used to revert it.
