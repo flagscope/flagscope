@@ -28,7 +28,7 @@
 
 ## Delivery order
 
-The scope is delivered as eleven features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waits for the next cumulative update (not received on 2026-11-28). Feature 6 has full documents, and its stories are verified (2026-11-28). Feature 7 has full documents, and its stories are verified (2026-11-28). Feature 8 has full documents, and its stories are verified (2026-11-29). Feature 9 has its requirements, stories, and plan. Features 10 and 11 are only named.
+The scope is delivered as eleven features, in this order. Features 1 to 5 have full documents; all their stories are verified except HU-08 (`published-lists`), which waited for the next cumulative update (not received on 2026-11-28) and whose criteria CA-08.1 to CA-08.3 were observed on 2026-12-11, while CA-08.4 is blocked (`docs/04-quality.md`). Feature 6 has full documents, and its stories are verified (2026-11-28). Feature 7 has full documents, and its stories are verified (2026-11-28). Feature 8 has full documents, and its stories are verified (2026-11-29). Feature 9 has its requirements, stories, and plan. Features 10 and 11 are only named.
 
 1. `find-feature-ids`: the installed build's feature list (first version). See `docs/features/find-feature-ids/`.
 2. `lighter-scans`: light and targeted scan modes, and reuse of unchanged symbol-file results across scans. (added 2026-11-26; moved before `published-lists` on 2026-11-26, because it changes the scan pipeline again and the full-scan verification of `find-feature-ids` is done once, after it)

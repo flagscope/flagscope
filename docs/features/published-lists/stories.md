@@ -46,4 +46,4 @@ Covers: RF-15.1, RF-15.2, RNF-01.2
 3. CA-08.3: After CA-08.2, the next run does not treat that list as the list of the installed build.
 4. CA-08.4: With no published list for the installed major build, the tool does not offer lists of other major builds.
 
-**Status.** pending
+**Status.** in progress
